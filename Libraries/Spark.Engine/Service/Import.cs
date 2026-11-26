@@ -23,6 +23,8 @@ namespace Spark.Engine.Service;
 internal class Import
 {
     private readonly Mapper<string, IKey> _mapper;
+    // Normalized fullUrl -> version assigned to that entry, to keep version-specific references version-specific.
+    private readonly Dictionary<string, string> _assignedVersions = new();
     private readonly List<Entry> _entries;
     private readonly ILocalhost _localhost;
     private readonly IIdentityGenerator _generator;
@@ -82,7 +84,27 @@ internal class Import
     {
         foreach (Entry entry in _entries)
         {
-            InternalizeReferences(entry.Resource);
+            InternalizeReferences(entry.Resource, BundleFullUrl.GetRestfulBase(entry.FullUrl));
+        }
+    }
+
+    /// <summary>
+    /// Records that the bundle entry identified by <see cref="Entry.FullUrl"/> was assigned <paramref name="assignedKey"/>,
+    /// so references to that fullUrl elsewhere in the bundle can be updated.
+    /// </summary>
+    private void AddFullUrlMapping(Entry entry, IKey assignedKey)
+    {
+        if (entry.Method != Bundle.HTTPVerb.POST)
+            return;
+
+        string fullUrl = BundleFullUrl.Normalize(entry.FullUrl, out _);
+        if (fullUrl == null)
+            return;
+
+        _mapper.Remap(fullUrl, assignedKey.WithoutVersion());
+        if (!string.IsNullOrEmpty(assignedKey.VersionId))
+        {
+            _assignedVersions[fullUrl] = assignedKey.VersionId;
         }
     }
 
@@ -121,11 +143,13 @@ internal class Import
             case KeyKind.Foreign:
                 {
                     entry.Key = Remap(entry.Resource);
+                    AddFullUrlMapping(entry, entry.Key);
                     return;
                 }
             case KeyKind.Temporary:
                 {
                     entry.Key = Remap(entry.Resource);
+                    AddFullUrlMapping(entry, entry.Key);
                     return;
                 }
             case KeyKind.Local:
@@ -138,6 +162,7 @@ internal class Import
                     else if(entry.Method == Bundle.HTTPVerb.POST)
                     {
                         entry.Key = Remap(entry.Resource);
+                        AddFullUrlMapping(entry, entry.Key);
                     }
                     return;
 
@@ -150,7 +175,10 @@ internal class Import
         }
     }
 
-    private void InternalizeReferences(Resource resource)
+    /// <param name="resource">The resource whose references are internalized.</param>
+    /// <param name="entryBase">The service base of the entry's fullUrl when it is a RESTful URL; relative
+    /// references are resolved against it, or against the server base when <c>null</c>.</param>
+    private void InternalizeReferences(Resource resource, Uri entryBase)
     {
         Visitor action = (element, _) =>
         {
@@ -159,15 +187,15 @@ internal class Import
             if (element is ResourceReference reference)
             {
                 if (reference.Url != null)
-                    reference.Url = new Uri(InternalizeReference(reference.Url.ToString()), UriKind.RelativeOrAbsolute);
+                    reference.Url = new Uri(InternalizeReference(reference.Url.ToString(), entryBase), UriKind.RelativeOrAbsolute);
             }
             else if (element is FhirUri uri)
             {
-                uri.Value = InternalizeReference(uri.Value);
+                uri.Value = InternalizeReference(uri.Value, entryBase);
             }
             else if (element is Narrative narrative)
             {
-                narrative.Div = FixXhtmlDiv(narrative.Div);
+                narrative.Div = FixXhtmlDiv(narrative.Div, entryBase);
             }
 
         };
@@ -224,15 +252,47 @@ internal class Import
         }
     }
 
-    private string InternalizeReference(string uristring)
+    /// <summary>
+    /// Resolves a reference against the fullUrls of the entries in this bundle
+    /// (https://hl7.org/fhir/R4/bundle.html#references). When it points to an entry that was
+    /// assigned a new id, returns the reference to that id.
+    /// </summary>
+    private bool TryResolveBundleReference(string reference, Uri entryBase, out string resolved)
+    {
+        resolved = null;
+
+        string absolute = BundleFullUrl.ToAbsolute(reference, entryBase ?? _localhost.DefaultBase);
+        string fullUrl = BundleFullUrl.Normalize(absolute, out string versionId);
+        if (fullUrl == null)
+            return false;
+
+        IKey target = _mapper.TryGet(fullUrl);
+        if (target == null)
+            return false;
+
+        Key key = target.WithoutBase();
+        // Version-specific references stay version-specific. When the new version is not known
+        // (a conditional create that matched an existing resource) the reference becomes version-independent.
+        if (versionId != null && _assignedVersions.TryGetValue(fullUrl, out string assignedVersion))
+        {
+            key.VersionId = assignedVersion;
+        }
+
+        resolved = key.ToUri().ToString();
+        return true;
+    }
+
+    private string InternalizeReference(string uristring, Uri entryBase)
     {
         if (string.IsNullOrWhiteSpace(uristring)) return uristring;
 
         Uri uri = new Uri(uristring, UriKind.RelativeOrAbsolute);
 
         // If it is a reference to another contained resource do not internalize.
-        // BALLOT: this seems very... ad hoc. 
+        // BALLOT: this seems very... ad hoc.
         if (uri.HasFragment()) return uristring;
+
+        if (TryResolveBundleReference(uristring, entryBase, out string resolved)) return resolved;
 
         if (uri.IsTemporaryUri() || _localhost.IsBaseOf(uri))
         {
@@ -245,13 +305,13 @@ internal class Import
         }
     }
 
-    private string FixXhtmlDiv(string div)
+    private string FixXhtmlDiv(string div, Uri entryBase)
     {
         try
         {
             XDocument xdoc = XDocument.Parse(div);
-            xdoc.VisitAttributes("img", "src", (n) => n.Value = InternalizeReference(n.Value));
-            xdoc.VisitAttributes("a", "href", (n) => n.Value = InternalizeReference(n.Value));
+            xdoc.VisitAttributes("img", "src", (n) => n.Value = InternalizeReference(n.Value, entryBase));
+            xdoc.VisitAttributes("a", "href", (n) => n.Value = InternalizeReference(n.Value, entryBase));
             return xdoc.ToString();
 
         }

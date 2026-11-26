@@ -78,6 +78,12 @@ public class    Entry
     /// </summary>
     public string VersionConstraint { get; set; }
 
+    /// <summary>
+    /// The <c>Bundle.entry.fullUrl</c> this entry came from when it is part of a transaction.
+    /// Used to resolve references between entries of the same bundle.
+    /// </summary>
+    internal string FullUrl { get; set; }
+
     private IKey _key;
     private DateTimeOffset? _when;
 
