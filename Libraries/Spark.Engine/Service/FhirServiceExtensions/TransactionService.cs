@@ -64,6 +64,29 @@ public class TransactionService : ITransactionService
         }
     }
 
+    /// <summary>
+    /// Carries the bundle entry's fullUrl over to its interaction so references to it can be resolved
+    /// (https://hl7.org/fhir/R4/bundle.html#references). New ids for created resources are mapped by
+    /// <see cref="Import"/>; a conditional create that matched an existing resource is mapped here.
+    /// </summary>
+    private static void AddFullUrl(Mapper<string, IKey> mapper, Bundle.EntryComponent entryComponent, IList<Entry> interactions)
+    {
+        if (interactions.Count != 1 || string.IsNullOrEmpty(entryComponent.FullUrl))
+            return;
+
+        Entry entry = interactions[0];
+        entry.FullUrl = entryComponent.FullUrl;
+
+        if (entryComponent.Request?.Method == Bundle.HTTPVerb.POST && entry.Method == Bundle.HTTPVerb.GET)
+        {
+            string fullUrl = BundleFullUrl.Normalize(entryComponent.FullUrl, out _);
+            if (fullUrl != null)
+            {
+                mapper.Remap(fullUrl, entry.Key.WithoutVersion());
+            }
+        }
+    }
+
     private async Task<IList<Tuple<Entry, FhirResponse>>> HandleTransactionAsync(IList<Entry> interactions, IInteractionHandler interactionHandler, Mapper<string, IKey> mapper)
     {
         List<Tuple<Entry, FhirResponse>> responses = new List<Tuple<Entry, FhirResponse>>();
@@ -128,11 +151,12 @@ public class TransactionService : ITransactionService
         var entries = new List<Entry>();
         Mapper<string, IKey> mapper = new Mapper<string, IKey>();
 
-        foreach (var task in entryComponents.Select(e => ResourceManipulationOperationFactory.GetManipulationOperationAsync(e, _localhost, _searchService)))
+        foreach (var entryComponent in entryComponents)
         {
-            var operation = await task.ConfigureAwait(false);
+            var operation = await ResourceManipulationOperationFactory.GetManipulationOperationAsync(entryComponent, _localhost, _searchService).ConfigureAwait(false);
             IList<Entry> atomicOperations = operation.GetEntries().ToList();
             AddMappingsForOperation(mapper, operation, atomicOperations);
+            AddFullUrl(mapper, entryComponent, atomicOperations);
             entries.AddRange(atomicOperations);
         }
 

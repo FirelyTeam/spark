@@ -162,6 +162,7 @@
     <File Path="Tests/Spark.Engine.Tests.Shared/Service/PatchServiceTests.cs" />
     <File Path="Tests/Spark.Engine.Tests.Shared/Service/SnapshotPaginationCalculatorTests.cs" />
     <File Path="Tests/Spark.Engine.Tests.Shared/Service/SnapshotPaginationServiceTests.cs" />
+    <File Path="Tests/Spark.Engine.Tests.Shared/Service/TransactionServiceTests.cs" />
   </Folder>
   <Folder Name="/Tests/Spark.Engine.Tests.Shared/Utility/">
     <File Path="Tests/Spark.Engine.Tests.Shared/Utility/FhirPathUtilTests.cs" />
