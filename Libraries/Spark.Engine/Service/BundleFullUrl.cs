@@ -19,6 +19,17 @@ internal static class BundleFullUrl
 
     private static readonly Regex AbsoluteRestfulUrl = new($@"^(?<base>https?://.+?)/{TypeAndId}$", RegexOptions.Compiled);
     private static readonly Regex RelativeRestfulUrl = new($"^{TypeAndId}$", RegexOptions.Compiled);
+    // RFC 3986 scheme; required so a path such as "/Patient/1" is not taken for a file URI on Unix.
+    private static readonly Regex Scheme = new(@"^[A-Za-z][A-Za-z0-9+\-.]*:", RegexOptions.Compiled);
+
+    /// <summary>
+    /// Returns whether <paramref name="fullUrl"/> is an absolute URI, as <c>Bundle.entry.fullUrl</c> must be
+    /// (https://hl7.org/fhir/R4/bundle-definitions.html#Bundle.entry.fullUrl).
+    /// </summary>
+    public static bool IsAbsoluteUri(string fullUrl)
+    {
+        return fullUrl != null && Scheme.IsMatch(fullUrl) && Uri.TryCreate(fullUrl, UriKind.Absolute, out _);
+    }
 
     /// <summary>
     /// Normalizes an absolute <c>fullUrl</c> or reference so equal targets compare equal:
