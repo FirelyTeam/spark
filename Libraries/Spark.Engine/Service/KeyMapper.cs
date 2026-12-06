@@ -35,22 +35,12 @@ public class Mapper<TKey, TValue>
 
     public bool Exists(TKey key)
     {
-        foreach(var item in _mapping)
-        {
-            if (item.Key.Equals(key))
-            {
-                return true;
-            }
-        }
-        return false;
+        return _mapping.ContainsKey(key);
     }
 
     public TValue Remap(TKey key, TValue value)
     {
-        if (Exists(key))
-            _mapping[key] = value;
-        else
-            _mapping.Add(key, value);
+        _mapping[key] = value;
         return value;
     }
 
@@ -58,11 +48,11 @@ public class Mapper<TKey, TValue>
     {
         foreach (KeyValuePair<TKey, TValue> keyValuePair in mapper._mapping)
         {
-            if (!Exists(keyValuePair.Key))
+            if (!_mapping.TryGetValue(keyValuePair.Key, out TValue existing))
             {
-                this._mapping.Add(keyValuePair.Key, keyValuePair.Value);
+                _mapping.Add(keyValuePair.Key, keyValuePair.Value);
             }
-            else if(Exists(keyValuePair.Key) && TryGet(keyValuePair.Key).Equals(keyValuePair.Value) == false)
+            else if (!existing.Equals(keyValuePair.Value))
             {
                 throw new InvalidOperationException("Incompatible mappings");
             }

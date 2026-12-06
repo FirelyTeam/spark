@@ -12,7 +12,6 @@ using Spark.Engine.Extensions;
 using Spark.Engine.Interfaces;
 using System;
 using System.Collections.Generic;
-using System.Net;
 using System.Xml.Linq;
 
 namespace Spark.Engine.Service;
@@ -22,9 +21,9 @@ namespace Spark.Engine.Service;
 /// </summary>
 internal class Import
 {
+    // Temporary id (urn:uuid:, urn:guid: or cid:) of an entry -> key it was stored under.
     private readonly Mapper<string, IKey> _mapper;
-    // Normalized fullUrl of a POSTed entry -> key it was stored under. Kept apart from _mapper, whose keys
-    // (e.g. Key.ToString() of a PUT) could otherwise be mistaken for the fullUrl of an entry.
+    // Normalized fullUrl of a POSTed entry -> key it was stored under.
     private readonly Dictionary<string, IKey> _fullUrlMappings = new();
     // Normalized fullUrl -> version assigned to that entry, to keep version-specific references version-specific.
     private readonly Dictionary<string, string> _assignedVersions = new();
@@ -80,6 +79,7 @@ internal class Import
         foreach (Entry interaction in _entries)
         {
             InternalizeKey(interaction);
+            AddMatchedConditionalCreateMapping(interaction);
             AddFullUrlMapping(interaction);
         }
     }
@@ -114,30 +114,32 @@ internal class Import
         }
     }
 
+    /// <summary>
+    /// Maps the temporary fullUrl of a conditional create that matched an existing resource to that resource.
+    /// </summary>
+    private void AddMatchedConditionalCreateMapping(Entry entry)
+    {
+        if (entry.RequestMethod == Bundle.HTTPVerb.POST && entry.Method == Bundle.HTTPVerb.GET
+            && entry.Key != null && entry.FullUrl != null && UriHelper.IsTemporaryUri(entry.FullUrl))
+        {
+            _mapper.Remap(entry.FullUrl, entry.Key.WithoutVersion());
+        }
+    }
+
     private IKey Remap(Resource resource)
     {
         Key newKey = _generator.NextKey(resource).WithoutBase();
-        AddKeyToInternalMapping(resource.ExtractKey(), newKey);
+        IKey localKey = resource.ExtractKey();
+        if (_localhost.GetKeyKind(localKey) == KeyKind.Temporary)
+        {
+            _mapper.Remap(localKey.ResourceId, newKey.WithoutVersion());
+        }
         return newKey;
     }
 
     private IKey RemapHistoryOnly(IKey key)
     {
-        IKey newKey = _generator.NextHistoryKey(key).WithoutBase();
-        AddKeyToInternalMapping(key, newKey);
-        return newKey;
-    }
-
-    private void AddKeyToInternalMapping(IKey localKey, IKey generatedKey)
-    {
-        if (_localhost.GetKeyKind(localKey) == KeyKind.Temporary)
-        {
-            _mapper.Remap(localKey.ResourceId, generatedKey.WithoutVersion());
-        }
-        else
-        {
-            _mapper.Remap(localKey.ToString(), generatedKey.WithoutVersion());
-        }
+        return _generator.NextHistoryKey(key).WithoutBase();
     }
 
     private void InternalizeKey(Entry entry)
@@ -229,32 +231,13 @@ internal class Import
         }
     }
 
-    private IKey GetReplacement(IKey localkey)
+    /// <summary>
+    /// Returns the key the entry with temporary id <paramref name="temporaryKey"/> was stored under,
+    /// or <paramref name="temporaryKey"/> itself when no entry in the bundle has that id.
+    /// </summary>
+    private IKey GetReplacement(IKey temporaryKey)
     {
-          
-        IKey replacement = localkey;
-        //CCR: To check if this is still needed. Since we don't store the version in the mapper, do we ever need to replace the key multiple times? 
-        while (_mapper.Exists(replacement.ResourceId))
-        {
-            KeyKind triage = (_localhost.GetKeyKind(localkey));
-            if (triage == KeyKind.Temporary)
-            {
-                replacement = _mapper.TryGet(replacement.ResourceId);
-            }
-            else
-            {
-                replacement = _mapper.TryGet(replacement.ToString());
-            }
-        }
-
-        if (replacement != null)
-        {
-            return replacement;
-        }
-        else
-        {
-            throw Error.Create(HttpStatusCode.Conflict, "This reference does not point to a resource in the server or the current transaction: {0}", localkey);
-        }
+        return _mapper.TryGet(temporaryKey.ResourceId) ?? temporaryKey;
     }
 
     /// <summary>

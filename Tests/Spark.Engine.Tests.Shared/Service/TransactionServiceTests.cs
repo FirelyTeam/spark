@@ -118,6 +118,37 @@ public class TransactionServiceTests
         AssertReferencesResource(Single<Provenance>(result).Target.Single(), "Patient", Single<Patient>(result).Id);
     }
 
+    [Theory]
+    [InlineData("urn:guid:9a3c6f0e-5b1d-4c2a-8e7f-1d2b3c4d5e6f")]
+    [InlineData("cid:patient-1@example.org")]
+    public async Task Transaction_PostWithOtherTemporaryFullUrl_ReferenceIsUpdatedToAssignedId(string patientFullUrl)
+    {
+        var bundle = Transaction(
+            Post(patientFullUrl, new Patient()),
+            Post(null, NewProvenance(patientFullUrl)));
+
+        var result = await _transactionService.HandleTransactionAsync(bundle, _interactionHandler);
+
+        AssertReferencesResource(Single<Provenance>(result).Target.Single(), "Patient", Single<Patient>(result).Id);
+    }
+
+    [Fact]
+    public async Task Transaction_UriEqualToTemporaryFullUrl_IsUpdatedToAssignedId()
+    {
+        // Documents current behaviour: a temporary uri value pointing to an entry is updated, like a reference.
+        const string patientFullUrl = "urn:uuid:9a3c6f0e-5b1d-4c2a-8e7f-1d2b3c4d5e6f";
+        var observation = NewObservation(patientFullUrl);
+        observation.Extension.Add(new Extension("http://example.org/patient-uri", new FhirUri(patientFullUrl)));
+        var bundle = Transaction(
+            Post(patientFullUrl, new Patient()),
+            Post(null, observation));
+
+        var result = await _transactionService.HandleTransactionAsync(bundle, _interactionHandler);
+
+        var value = (FhirUri)Single<Observation>(result).Extension.Single().Value;
+        Assert.EndsWith($"Patient/{Single<Patient>(result).Id}", value.Value);
+    }
+
     [Fact]
     public async Task Transaction_PostWithOidFullUrl_ReferenceIsUpdatedToAssignedId()
     {
@@ -345,6 +376,25 @@ public class TransactionServiceTests
         var bundle = Transaction(
             patientEntry,
             Post(null, NewProvenance("Patient/a2")));
+
+        var result = await _transactionService.HandleTransactionAsync(bundle, _interactionHandler);
+
+        AssertReferencesResource(Single<Provenance>(result).Target.Single(), "Patient", "existing");
+    }
+
+    [Fact]
+    public async Task Transaction_ConditionalCreateWithGuidFullUrlMatchingExistingResource_ReferenceIsUpdatedToExistingId()
+    {
+        _searchService
+            .Setup(s => s.GetSearchResultsAsync("Patient", It.IsAny<SearchParams>()))
+            .ReturnsAsync(new SearchResults { "Patient/existing" });
+
+        const string patientFullUrl = "urn:guid:9a3c6f0e-5b1d-4c2a-8e7f-1d2b3c4d5e6f";
+        var patientEntry = Post(patientFullUrl, new Patient());
+        patientEntry.Request.IfNoneExist = "identifier=http://acme.org/xds/patients|89765a87b";
+        var bundle = Transaction(
+            patientEntry,
+            Post(null, NewProvenance(patientFullUrl)));
 
         var result = await _transactionService.HandleTransactionAsync(bundle, _interactionHandler);
 

@@ -15,7 +15,10 @@ namespace Spark.Engine.Service.FhirServiceExtensions;
 
 public interface ITransactionService : IFhirServiceExtension
 {
+    // FIXME: [next-major-release] Rename method to ExecuteTransactionAsync.
     Task<FhirResponse> HandleTransactionAsync(ResourceManipulationOperation operation, IInteractionHandler interactionHandler);
+    // FIXME: [next-major-release] Rename method to ExecuteTransactionAsync.
     Task<IList<Tuple<Entry, FhirResponse>>> HandleTransactionAsync(Bundle bundle, IInteractionHandler interactionHandler);
+    // FIXME: [next-major-release] Rename method to ExecuteTransactionAsync.
     Task<IList<Tuple<Entry, FhirResponse>>> HandleTransactionAsync(IList<Entry> interactions, IInteractionHandler interactionHandler);
 }
