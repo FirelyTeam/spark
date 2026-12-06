@@ -44,16 +44,28 @@ public class TransactionService : ITransactionService
     }
 
     /// <summary>
-    /// Rejects a bundle with an entry whose fullUrl is not an absolute URI, since references to it cannot be resolved.
+    /// Rejects a bundle with an entry whose fullUrl is not an absolute URI, or that shares its fullUrl with another
+    /// entry of the same version (bdl-7), since references to such an entry cannot be resolved.
     /// </summary>
     private static void ValidateFullUrls(Bundle bundle)
     {
+        var seen = new HashSet<(string FullUrl, string VersionId)>();
         for (int i = 0; i < bundle.Entry.Count; i++)
         {
             string fullUrl = bundle.Entry[i].FullUrl;
-            if (!string.IsNullOrEmpty(fullUrl) && !BundleFullUrl.IsAbsoluteUri(fullUrl))
+            if (string.IsNullOrEmpty(fullUrl))
+                continue;
+
+            if (!BundleFullUrl.IsAbsoluteUri(fullUrl))
             {
                 throw Error.BadRequest("Bundle.entry[{0}].fullUrl is not an absolute URI: {1}", i, fullUrl);
+            }
+
+            // Compare the way references are resolved, so entries a reference cannot tell apart are duplicates.
+            string normalized = BundleFullUrl.Normalize(fullUrl, out _) ?? fullUrl;
+            if (!seen.Add((normalized, bundle.Entry[i].Resource?.Meta?.VersionId)))
+            {
+                throw Error.BadRequest("Bundle.entry[{0}].fullUrl is not unique in the bundle: {1}", i, fullUrl);
             }
         }
     }
