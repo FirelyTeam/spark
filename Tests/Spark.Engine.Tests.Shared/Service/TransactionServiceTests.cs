@@ -287,6 +287,35 @@ public class TransactionServiceTests
         AssertReferencesResource(Single<Provenance>(result).Target.Single(), "Patient", "foo");
     }
 
+    [Theory]
+    [InlineData("urn:uuid:9a3c6f0e-5b1d-4c2a-8e7f-1d2b3c4d5e6f", "urn:uuid:9a3c6f0e-5b1d-4c2a-8e7f-1d2b3c4d5e6f")]
+    [InlineData("http://localhost/fhir/Patient/foo", "http://localhost/fhir/Patient/foo")]
+    [InlineData("http://localhost/fhir/Patient/foo", "HTTP://LOCALHOST/fhir/Patient/foo/")]
+    public async Task Transaction_EntriesWithSameFullUrl_AreRejected(string fullUrl, string sameFullUrl)
+    {
+        // bdl-7: fullUrl must be unique in a bundle, or else entries with the same fullUrl must have different meta.versionId.
+        var bundle = Transaction(
+            Post(fullUrl, new Patient()),
+            Post(sameFullUrl, new Patient()));
+
+        var exception = await Assert.ThrowsAsync<SparkException>(() => _transactionService.HandleTransactionAsync(bundle, _interactionHandler));
+
+        Assert.Equal(HttpStatusCode.BadRequest, exception.StatusCode);
+    }
+
+    [Fact]
+    public async Task Transaction_EntriesWithSameFullUrlAndDifferentVersions_AreAccepted()
+    {
+        const string fullUrl = "http://localhost/fhir/Patient/foo";
+        var bundle = Transaction(
+            Post(fullUrl, new Patient { Meta = new Meta { VersionId = "1" } }),
+            Post(fullUrl, new Patient { Meta = new Meta { VersionId = "2" } }));
+
+        var result = await _transactionService.HandleTransactionAsync(bundle, _interactionHandler);
+
+        Assert.Equal(2, result.Count);
+    }
+
     [Fact]
     public async Task Transaction_OidUriNotInBundle_IsLeftUntouched()
     {
