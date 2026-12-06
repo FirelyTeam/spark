@@ -12,6 +12,7 @@ using Spark.Engine.Extensions;
 using Spark.Engine.Interfaces;
 using System;
 using System.Collections.Generic;
+using System.Net;
 using System.Xml.Linq;
 
 namespace Spark.Engine.Service;
@@ -86,9 +87,41 @@ internal class Import
 
     private void InternalizeReferences()
     {
+        // fullUrls of all entries in the bundle, whatever their method, to tell a dangling temporary reference apart.
+        var bundleFullUrls = new HashSet<string>();
         foreach (Entry entry in _entries)
         {
-            InternalizeReferences(entry.Resource, BundleFullUrl.GetRestfulBase(entry.FullUrl));
+            if (entry.FullUrl != null)
+                bundleFullUrls.Add(EntryIdentity(entry.FullUrl));
+        }
+
+        foreach (Entry entry in _entries)
+        {
+            // Only entries of a transaction or batch can refer to each other by a temporary id.
+            InternalizeReferences(entry.Resource, BundleFullUrl.GetRestfulBase(entry.FullUrl),
+                entry.RequestMethod != null ? bundleFullUrls : null);
+        }
+    }
+
+    private static string EntryIdentity(string fullUrl)
+    {
+        return BundleFullUrl.Normalize(fullUrl, out _) ?? fullUrl;
+    }
+
+    /// <summary>
+    /// Throws 409 Conflict for a temporary reference (urn:uuid:, urn:guid: or cid:) that does not point to
+    /// an entry in the bundle, since it can only be resolved within the transaction
+    /// (https://hl7.org/fhir/R4/references.html#literal).
+    /// </summary>
+    private void ValidateTemporaryReference(string reference, ISet<string> bundleFullUrls)
+    {
+        if (bundleFullUrls == null || !UriHelper.IsTemporaryUri(reference))
+            return;
+
+        // _mapper may also hold mappings handed in by the caller of Transfer.Internalize.
+        if (!bundleFullUrls.Contains(EntryIdentity(reference)) && !_mapper.Exists(reference))
+        {
+            throw Error.Create(HttpStatusCode.Conflict, "This reference does not point to a resource in the server or the current transaction: {0}", reference);
         }
     }
 
@@ -183,7 +216,9 @@ internal class Import
     /// <param name="resource">The resource whose references are internalized.</param>
     /// <param name="entryBase">The service base of the entry's fullUrl when it is a RESTful URL; relative
     /// references are resolved against it, or against the server base when <c>null</c>.</param>
-    private void InternalizeReferences(Resource resource, Uri entryBase)
+    /// <param name="bundleFullUrls">The fullUrls of the entries in the bundle, or <c>null</c> when the resource
+    /// is not part of a transaction or batch.</param>
+    private void InternalizeReferences(Resource resource, Uri entryBase, ISet<string> bundleFullUrls)
     {
         Visitor action = (element, _) =>
         {
@@ -192,7 +227,11 @@ internal class Import
             if (element is ResourceReference reference)
             {
                 if (reference.Url != null)
-                    reference.Url = new Uri(InternalizeBundleReference(reference.Url.ToString(), entryBase), UriKind.RelativeOrAbsolute);
+                {
+                    string value = reference.Url.ToString();
+                    ValidateTemporaryReference(value, bundleFullUrls);
+                    reference.Url = new Uri(InternalizeBundleReference(value, entryBase), UriKind.RelativeOrAbsolute);
+                }
             }
             else if (element is FhirUri uri)
             {
