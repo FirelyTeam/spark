@@ -76,11 +76,11 @@ public class TransactionService : ITransactionService
     /// </summary>
     private static void AddFullUrl(Bundle.EntryComponent entryComponent, IList<Entry> interactions)
     {
-        if (interactions.Count != 1 || string.IsNullOrEmpty(entryComponent.FullUrl))
+        if (interactions.Count != 1)
             return;
 
         Entry entry = interactions[0];
-        entry.FullUrl = entryComponent.FullUrl;
+        entry.FullUrl = string.IsNullOrEmpty(entryComponent.FullUrl) ? null : entryComponent.FullUrl;
         entry.RequestMethod = entryComponent.Request?.Method;
     }
 

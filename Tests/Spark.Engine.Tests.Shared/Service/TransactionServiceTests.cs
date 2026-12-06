@@ -36,13 +36,14 @@ public class TransactionServiceTests
 
     private readonly Mock<ISearchService> _searchService = new();
     private readonly TransactionService _transactionService;
+    private readonly Transfer _transfer;
     private readonly IInteractionHandler _interactionHandler = new EchoInteractionHandler();
 
     public TransactionServiceTests()
     {
         var localhost = new Localhost(Base);
-        var transfer = new Transfer(new SequentialIdentityGenerator(), localhost);
-        _transactionService = new TransactionService(localhost, transfer, _searchService.Object);
+        _transfer = new Transfer(new SequentialIdentityGenerator(), localhost);
+        _transactionService = new TransactionService(localhost, _transfer, _searchService.Object);
     }
 
     [Fact]
@@ -432,16 +433,64 @@ public class TransactionServiceTests
         AssertReferencesResource(Single<Provenance>(result).Target.Single(), "Patient", "existing");
     }
 
-    [Fact]
-    public async Task Transaction_TemporaryReferenceWithoutMatchingEntry_IsLeftUntouched()
+    [Theory]
+    [InlineData("urn:uuid:5f1c2a7e-0d3b-4b8e-9a1f-6c2d7e8f9a0b")]
+    [InlineData("urn:guid:5f1c2a7e-0d3b-4b8e-9a1f-6c2d7e8f9a0b")]
+    [InlineData("cid:patient-1@example.org")]
+    public async Task Transaction_TemporaryReferenceWithoutMatchingEntry_IsRejected(string dangling)
     {
-        // Documents current behaviour: a dangling urn:uuid reference is stored as is.
-        const string dangling = "urn:uuid:5f1c2a7e-0d3b-4b8e-9a1f-6c2d7e8f9a0b";
-        var bundle = Transaction(Post(null, NewProvenance(dangling)));
+        // A temporary id only resolves within the transaction (https://hl7.org/fhir/R4/references.html#literal).
+        var bundle = Transaction(
+            Post("urn:uuid:9a3c6f0e-5b1d-4c2a-8e7f-1d2b3c4d5e6f", new Patient()),
+            Post(null, NewProvenance(dangling)));
+
+        var exception = await Assert.ThrowsAsync<SparkException>(() => _transactionService.HandleTransactionAsync(bundle, _interactionHandler));
+
+        Assert.Equal(HttpStatusCode.Conflict, exception.StatusCode);
+    }
+
+    [Fact]
+    public async Task Transaction_TemporaryUriWithoutMatchingEntry_IsLeftUntouched()
+    {
+        // A uri value is not a reference, so it does not have to point to an entry.
+        const string source = "urn:uuid:5f1c2a7e-0d3b-4b8e-9a1f-6c2d7e8f9a0b";
+        var patient = new Patient { Meta = new Meta { Source = source } };
+        var bundle = Transaction(Post(null, patient));
 
         var result = await _transactionService.HandleTransactionAsync(bundle, _interactionHandler);
 
-        Assert.Equal(dangling, Single<Provenance>(result).Target.Single().Reference);
+        Assert.Equal(source, Single<Patient>(result).Meta.Source);
+    }
+
+    [Fact]
+    public async Task Transaction_TemporaryReferenceToPutEntry_IsLeftUntouched()
+    {
+        // Documents current behaviour: a temporary fullUrl is only mapped for a POSTed entry, so a reference to
+        // the fullUrl of a PUT is stored as is. It points to an entry in the bundle, so it is not rejected.
+        const string patientFullUrl = "urn:uuid:9a3c6f0e-5b1d-4c2a-8e7f-1d2b3c4d5e6f";
+        var put = new Bundle.EntryComponent
+        {
+            FullUrl = patientFullUrl,
+            Resource = new Patient { Id = "foo" },
+            Request = new Bundle.RequestComponent { Method = Bundle.HTTPVerb.PUT, Url = "Patient/foo" },
+        };
+        var bundle = Transaction(put, Post(null, NewProvenance(patientFullUrl)));
+
+        var result = await _transactionService.HandleTransactionAsync(bundle, _interactionHandler);
+
+        Assert.Equal(patientFullUrl, Single<Provenance>(result).Target.Single().Reference);
+    }
+
+    [Fact]
+    public void Create_TemporaryReference_IsLeftUntouched()
+    {
+        // Outside a transaction there are no entries to resolve against, so the reference is stored as is.
+        const string reference = "urn:uuid:5f1c2a7e-0d3b-4b8e-9a1f-6c2d7e8f9a0b";
+        var entry = Entry.POST(Key.Create("Provenance"), NewProvenance(reference));
+
+        _transfer.Internalize(entry);
+
+        Assert.Equal(reference, ((Provenance)entry.Resource).Target.Single().Reference);
     }
 
     private static Bundle Transaction(params Bundle.EntryComponent[] entries)
