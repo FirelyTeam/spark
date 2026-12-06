@@ -43,27 +43,6 @@ public class TransactionService : ITransactionService
         return response;
     }
 
-    private void AddMappingsForOperation(Mapper<string, IKey> mapper, ResourceManipulationOperation operation, IList<Entry> interactions)
-    {
-        if(mapper == null)
-            return;
-        if (interactions.Count() == 1)
-        {
-            Entry entry = interactions.First();
-            if (!entry.Key.Equals(operation.OperationKey))
-            {
-                if (_localhost.GetKeyKind(operation.OperationKey) == KeyKind.Temporary)
-                {
-                    mapper.Remap(operation.OperationKey.ResourceId, entry.Key.WithoutVersion());
-                }
-                else
-                {
-                    mapper.Remap(operation.OperationKey.ToString(), entry.Key.WithoutVersion());
-                }
-            }
-        }
-    }
-
     /// <summary>
     /// Carries the bundle entry's fullUrl and request method over to its interaction, so <see cref="Import"/>
     /// can resolve references to it (https://hl7.org/fhir/R4/bundle.html#references).
@@ -78,11 +57,11 @@ public class TransactionService : ITransactionService
         entry.RequestMethod = entryComponent.Request?.Method;
     }
 
-    private async Task<IList<Tuple<Entry, FhirResponse>>> HandleTransactionAsync(IList<Entry> interactions, IInteractionHandler interactionHandler, Mapper<string, IKey> mapper)
+    private async Task<IList<Tuple<Entry, FhirResponse>>> ExecuteTransactionAsync(IList<Entry> interactions, IInteractionHandler interactionHandler)
     {
         List<Tuple<Entry, FhirResponse>> responses = new List<Tuple<Entry, FhirResponse>>();
 
-        _transfer.Internalize(interactions, mapper);
+        _transfer.Internalize(interactions, null);
 
         foreach (Entry interaction in interactions)
         {
@@ -101,6 +80,7 @@ public class TransactionService : ITransactionService
         return responses;
     }
 
+    // FIXME: [next-major-release] Rename method to ExecuteTransactionAsync.
     public Task<FhirResponse> HandleTransactionAsync(ResourceManipulationOperation operation, IInteractionHandler interactionHandler)
     {
         return HandleOperationAsync(operation, interactionHandler);
@@ -125,6 +105,7 @@ public class TransactionService : ITransactionService
         return response;
     }
 
+    // FIXME: [next-major-release] Rename method to ExecuteTransactionAsync.
     public async Task<IList<Tuple<Entry, FhirResponse>>> HandleTransactionAsync(Bundle bundle, IInteractionHandler interactionHandler)
     {
         if (interactionHandler == null)
@@ -140,24 +121,23 @@ public class TransactionService : ITransactionService
         entryComponents.AddRange(bundle.Entry.Where(e => e.Request.Method == Bundle.HTTPVerb.GET));
 
         var entries = new List<Entry>();
-        Mapper<string, IKey> mapper = new Mapper<string, IKey>();
 
         foreach (var entryComponent in entryComponents)
         {
             var operation = await ResourceManipulationOperationFactory.GetManipulationOperationAsync(entryComponent, _localhost, _searchService).ConfigureAwait(false);
             IList<Entry> atomicOperations = operation.GetEntries().ToList();
-            AddMappingsForOperation(mapper, operation, atomicOperations);
             AddFullUrl(entryComponent, atomicOperations);
             entries.AddRange(atomicOperations);
         }
 
-        return await HandleTransactionAsync(entries, interactionHandler, mapper).ConfigureAwait(false);
+        return await ExecuteTransactionAsync(entries, interactionHandler).ConfigureAwait(false);
     }
 
+    // FIXME: [next-major-release] Rename method to ExecuteTransactionAsync.
     public async Task<IList<Tuple<Entry, FhirResponse>>> HandleTransactionAsync(IList<Entry> interactions, IInteractionHandler interactionHandler)
     {
         return interactionHandler == null
             ? throw new InvalidOperationException("Unable to run transaction operation")
-            : await HandleTransactionAsync(interactions, interactionHandler, null).ConfigureAwait(false);
+            : await ExecuteTransactionAsync(interactions, interactionHandler).ConfigureAwait(false);
     }
 }
