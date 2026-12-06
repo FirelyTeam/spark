@@ -332,18 +332,20 @@ public class TransactionServiceTests
         Assert.EndsWith("CodeSystem/cs1", Single<CodeSystem>(result).Url);
     }
 
-    [Fact]
-    public async Task Transaction_PostWithMalformedFullUrl_IsIgnored()
+    [Theory]
+    [InlineData("http://exa mple.org/fhir/Patient/foo")]
+    [InlineData("Patient/foo")]
+    [InlineData("/fhir/Patient/foo")]
+    public async Task Transaction_EntryWithMalformedFullUrl_IsRejected(string fullUrl)
     {
-        // Documents current behaviour: a fullUrl that is not a valid URI is ignored, so references to it are
-        // left as is. Rejecting it with 400 Bad Request belongs with the stricter bundle validation.
+        // Bundle.entry.fullUrl is an absolute URI (https://hl7.org/fhir/R4/bundle-definitions.html#Bundle.entry.fullUrl).
         var bundle = Transaction(
-            Post("http://exa mple.org/fhir/Patient/foo", new Patient { Id = "foo" }),
+            Post(fullUrl, new Patient { Id = "foo" }),
             Post(null, NewProvenance("Patient/foo")));
 
-        var result = await _transactionService.HandleTransactionAsync(bundle, _interactionHandler);
+        var exception = await Assert.ThrowsAsync<SparkException>(() => _transactionService.HandleTransactionAsync(bundle, _interactionHandler));
 
-        AssertReferencesResource(Single<Provenance>(result).Target.Single(), "Patient", "foo");
+        Assert.Equal(HttpStatusCode.BadRequest, exception.StatusCode);
     }
 
     [Fact]
