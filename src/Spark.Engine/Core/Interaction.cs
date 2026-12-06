@@ -78,6 +78,18 @@ public class    Entry
     /// </summary>
     public string VersionConstraint { get; set; }
 
+    /// <summary>
+    /// The <c>Bundle.entry.fullUrl</c> this entry came from when it is part of a transaction.
+    /// Used to resolve references between entries of the same bundle.
+    /// </summary>
+    internal string FullUrl { get; set; }
+
+    /// <summary>
+    /// The <c>Bundle.entry.request.method</c> this entry came from when it is part of a transaction.
+    /// Differs from <see cref="Method"/> when a conditional create matched an existing resource.
+    /// </summary>
+    internal Bundle.HTTPVerb? RequestMethod { get; set; }
+
     private IKey _key = null;
     private DateTimeOffset? _when = null;
 
