@@ -34,7 +34,7 @@
       - "17017:27017"
   plan_executor:
     container_name: plan_executor
-    image: incendi/plan_executor@sha256:7ec37ed4bf597389206b3dd9aaca7eb7605f0cafaea9badb96f0fe600f059a52
+    image: incendi/plan_executor@sha256:a9a2ce8abbbca535acd9c0879f4b35c76f6be1c6b061e74a29627d0fca771ecd
     depends_on:
       - spark
     volumes:
