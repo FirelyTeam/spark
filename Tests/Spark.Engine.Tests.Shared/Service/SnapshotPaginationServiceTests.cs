@@ -347,6 +347,122 @@ public class SnapshotPaginationServiceTests
         }
     }
 
+    [Fact]
+    public async Task GetPageAsync_EntryThatIsBothMatchAndInclude_AppearsOnceWithMatchMode()
+    {
+        // Per FHIR R5 3.2.1.7.8.1, the entries of a searchset Bundle are unique, and a
+        // resource that is both a search match and brought in by an include must appear
+        // once, as a match. (Observation:subject is used because it exists in all five versions.)
+        Snapshot snapshot = Snapshot.Create(
+            Bundle.BundleType.Searchset,
+            selfLink: new Uri($"{BaseUrl}/Observation?category=vital-signs"),
+            keys: ["Observation/exam/_history/1", "Patient/pat1/_history/1"],
+            sortBy: null,
+            count: 2,
+            includes: ["Observation:subject"],
+            reverseIncludes: [],
+            elements: []);
+
+        var entriesByOperationPath = new Dictionary<string, Entry>
+        {
+            ["Observation/exam/_history/1"] = Entry.Create(
+                Bundle.HTTPVerb.GET,
+                Key.ParseOperationPath("Observation/exam/_history/1"),
+                new Observation
+                {
+                    Id = "exam",
+                    Subject = new ResourceReference("Patient/pat1")
+                }),
+            ["Patient/pat1/_history/1"] = Entry.Create(
+                Bundle.HTTPVerb.GET,
+                Key.ParseOperationPath("Patient/pat1/_history/1"),
+                new Patient { Id = "pat1" }),
+            // The include resolves the reference without a version, so it requests
+            // a bare key and gets a second Entry for the same resource back.
+            ["Patient/pat1"] = Entry.Create(
+                Bundle.HTTPVerb.GET,
+                Key.ParseOperationPath("Patient/pat1"),
+                new Patient { Id = "pat1" }),
+        };
+        IFhirStore fhirStore = CreateStoreReturning(entriesByOperationPath);
+
+        ISnapshotPagination service = CreateService(snapshot, fhirStore);
+
+        Bundle bundle = await service.GetPageAsync();
+
+        Assert.Equal(2, bundle.Entry.Count);
+        Assert.Single(bundle.Entry, entry => entry.Resource?.Id == "pat1");
+        Assert.Equal(
+            Bundle.SearchEntryMode.Match,
+            bundle.Entry.Single(entry => entry.Resource?.Id == "exam").Search.Mode);
+        Assert.Equal(
+            Bundle.SearchEntryMode.Match,
+            bundle.Entry.Single(entry => entry.Resource?.Id == "pat1").Search.Mode);
+    }
+
+    [Fact]
+    public async Task GetPageAsync_RevIncludePullsAlreadyMatchedEntry_AppearsOnceWithMatchMode()
+    {
+        // Same uniqueness rule for _revinclude: with both _include=Observation:subject and
+        // _revinclude=Observation:subject, the reverse include finds "exam" again through the
+        // included "pat1". It must appear once, still as a match.
+        Snapshot snapshot = Snapshot.Create(
+            Bundle.BundleType.Searchset,
+            selfLink: new Uri($"{BaseUrl}/Observation?category=vital-signs"),
+            keys: ["Observation/exam/_history/1"],
+            sortBy: null,
+            count: 1,
+            includes: ["Observation:subject"],
+            reverseIncludes: ["Observation:subject"],
+            elements: []);
+
+        var entriesByOperationPath = new Dictionary<string, Entry>
+        {
+            ["Observation/exam/_history/1"] = Entry.Create(
+                Bundle.HTTPVerb.GET,
+                Key.ParseOperationPath("Observation/exam/_history/1"),
+                new Observation
+                {
+                    Id = "exam",
+                    Subject = new ResourceReference("Patient/pat1")
+                }),
+            ["Patient/pat1"] = Entry.Create(
+                Bundle.HTTPVerb.GET,
+                Key.ParseOperationPath("Patient/pat1"),
+                new Patient { Id = "pat1" }),
+            // The reverse index stores bare keys, so the revinclude requests "exam"
+            // without a version and gets a second Entry for it back.
+            ["Observation/exam"] = Entry.Create(
+                Bundle.HTTPVerb.GET,
+                Key.ParseOperationPath("Observation/exam"),
+                new Observation
+                {
+                    Id = "exam",
+                    Subject = new ResourceReference("Patient/pat1")
+                }),
+        };
+        IFhirStore fhirStore = CreateStoreReturning(entriesByOperationPath);
+
+        var searchResults = new SearchResults { "Observation/exam" };
+        var mockFhirIndex = new Mock<IFhirIndex>();
+        mockFhirIndex
+            .Setup(index => index.GetReverseIncludesAsync(It.IsAny<IList<IKey>>(), It.IsAny<IList<string>>()))
+            .ReturnsAsync(searchResults);
+
+        ISnapshotPagination service = CreateService(snapshot, fhirStore, mockFhirIndex.Object);
+
+        Bundle bundle = await service.GetPageAsync();
+
+        Assert.Equal(2, bundle.Entry.Count);
+        Assert.Single(bundle.Entry, entry => entry.Resource?.Id == "exam");
+        Assert.Equal(
+            Bundle.SearchEntryMode.Match,
+            bundle.Entry.Single(entry => entry.Resource?.Id == "exam").Search.Mode);
+        Assert.Equal(
+            Bundle.SearchEntryMode.Include,
+            bundle.Entry.Single(entry => entry.Resource?.Id == "pat1").Search.Mode);
+    }
+
     private static IFhirStore CreateStoreReturning(IReadOnlyDictionary<string, Entry> entriesByOperationPath)
     {
         var mockFhirStore = new Mock<IFhirStore>();

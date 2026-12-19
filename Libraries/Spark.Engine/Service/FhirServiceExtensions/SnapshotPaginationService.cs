@@ -89,10 +89,10 @@ internal class SnapshotPaginationService : ISnapshotPagination
         var entries = (await _fhirStore.GetAsync(keys, _snapshot.Elements).ConfigureAwait(false)).ToList();
         entries = SortEntriesBySnapshotKeys(entries, keys);
         var included = await GetIncludesRecursiveForAsync(entries, _snapshot.Includes).ConfigureAwait(false);
-        entries.Append(included);
+        AppendResourceEntries(entries, included);
 
         var revIncluded = await GetRevIncludeAsync(entries, _snapshot.ReverseIncludes);
-        entries.Append(revIncluded);
+        AppendResourceEntries(entries, revIncluded);
 
         _transfer.Externalize(entries);
         bundle.Append(entries);
@@ -137,6 +137,37 @@ internal class SnapshotPaginationService : ISnapshotPagination
                 : Bundle.SearchEntryMode.Include;
             bundle.Entry[i].Search = new Bundle.SearchComponent { Mode = mode };
         }
+    }
+
+    /// <summary>
+    /// Appends entries brought in by _include/_revinclude, skipping resources that are already present so that
+    /// each resource occurs once in the searchset Bundle, per https://hl7.org/fhir/search.html#revinclude.
+    /// Uniqueness is per resource identity (Type/id), not per versioned key: _include references and reverse
+    /// index entries are resolved without a version. The first occurrence wins, so a resource that is both a
+    /// match and an inclusion remains a match. Bundles other than searchset (e.g. history) are not
+    /// deduplicated, since they may legitimately contain several versions of the same resource.
+    /// </summary>
+    private void AppendResourceEntries(List<Entry> entries, IList<Entry> appendage)
+    {
+        if (_snapshot.Type != Bundle.BundleType.Searchset)
+        {
+            entries.Append(appendage);
+            return;
+        }
+
+        var present = new HashSet<string>(entries.Select(GetResourceIdentity));
+        foreach (var entry in appendage)
+        {
+            if (present.Add(GetResourceIdentity(entry)))
+            {
+                entries.Add(entry);
+            }
+        }
+    }
+
+    private static string GetResourceIdentity(Entry entry)
+    {
+        return $"{entry.Key.TypeName}/{entry.Key.ResourceId}";
     }
 
     private async Task<List<Entry>> GetIncludesRecursiveForAsync(List<Entry> entries, IEnumerable<string> includes)
