@@ -22,10 +22,11 @@ public class SnapshotPaginationProvider : ISnapshotPaginationProvider
     private readonly ISnapshotPaginationCalculator _snapshotPaginationCalculator;
     private readonly IFhirModel _fhirModel;
     private readonly ResourceResolver _resourceResolver;
+    private readonly int _includeIterationDepth;
 
     public SnapshotPaginationProvider(IFhirIndex fhirIndex, IFhirStore fhirStore, ITransfer transfer,
         ILocalhost localhost, ISnapshotPaginationCalculator snapshotPaginationCalculator, IFhirModel fhirModel,
-        ResourceResolver resourceResolver)
+        ResourceResolver resourceResolver, int includeIterationDepth = SearchSettings.DefaultIncludeIterationDepth)
     {
         _fhirIndex = fhirIndex ?? throw new ArgumentNullException(nameof(fhirIndex));
         _fhirStore = fhirStore ?? throw new ArgumentNullException(nameof(fhirStore));
@@ -35,10 +36,11 @@ public class SnapshotPaginationProvider : ISnapshotPaginationProvider
                                         throw new ArgumentNullException(nameof(snapshotPaginationCalculator));
         _fhirModel = fhirModel ?? throw new ArgumentNullException(nameof(fhirModel));
         _resourceResolver = resourceResolver ?? throw new ArgumentNullException(nameof(resourceResolver));
+        _includeIterationDepth = includeIterationDepth;
     }
 
     [Obsolete(
-        message: $"Use {nameof(SnapshotPaginationProvider)}(IFhirIndex, IFhirStore, ITransfer, ILocalhost, ISnapshotPaginationCalculator, IFhirModel, ResourceResolver) instead.")]
+        message: $"Use {nameof(SnapshotPaginationProvider)}(IFhirIndex, IFhirStore, ITransfer, ILocalhost, ISnapshotPaginationCalculator, IFhirModel, ResourceResolver, int) instead.")]
     public SnapshotPaginationProvider(IFhirIndex fhirIndex, IFhirStore fhirStore, ITransfer transfer,
         ILocalhost localhost, ISnapshotPaginationCalculator snapshotPaginationCalculator, IFhirModel fhirModel)
     {
@@ -60,7 +62,8 @@ public class SnapshotPaginationProvider : ISnapshotPaginationProvider
             _snapshotPaginationCalculator,
             snapshot,
             _fhirModel,
-            _resourceResolver
+            _resourceResolver,
+            _includeIterationDepth
         );
     }
 }

@@ -11,6 +11,21 @@ namespace Spark.Engine.Search;
 public class SearchSettings
 {
     /// <summary>
+    /// Default value for <see cref="IncludeIterationDepth"/>.
+    /// </summary>
+    public const int DefaultIncludeIterationDepth = 3;
+
+    /// <summary>
+    /// Maximum number of passes a single _include or _revinclude directive performs when bringing in
+    /// additional resources. A plain directive always resolves exactly one level; a directive with the
+    /// :iterate modifier repeats for the resources found in its own previous pass, up to this many passes.
+    /// Per https://hl7.org/fhir/search.html#revinclude, servers are expected to limit the number of
+    /// iterations; resources reachable only beyond the limit are silently left out.
+    /// Set to 1 to disable iterating despite :iterate. Values below 1 are treated as 1.
+    /// </summary>
+    public int IncludeIterationDepth { get; set; } = DefaultIncludeIterationDepth;
+
+    /// <summary>
     /// Whether to check missing references. See https://github.com/FirelyTeam/spark/issues/35.
     /// If ths is set to <c>true</c>, then every search that uses reference value would be first checked for
     /// the reference state. If it's is broken (no record was found having the referenced resource type and id) then

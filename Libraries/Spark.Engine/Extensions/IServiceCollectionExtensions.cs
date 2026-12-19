@@ -168,7 +168,8 @@ public static class IServiceCollectionExtensions
             localhost: serviceProvider.GetRequiredService<ILocalhost>(),
             snapshotPaginationCalculator: serviceProvider.GetRequiredService<ISnapshotPaginationCalculator>(),
             fhirModel: serviceProvider.GetRequiredService<IFhirModel>(),
-            resourceResolver: serviceProvider.GetRequiredService<ResourceResolver>()
+            resourceResolver: serviceProvider.GetRequiredService<ResourceResolver>(),
+            includeIterationDepth: settings.Search?.IncludeIterationDepth ?? SearchSettings.DefaultIncludeIterationDepth
         ));
 
         services.TryAddTransient<ISnapshotPaginationCalculator, SnapshotPaginationCalculator>();

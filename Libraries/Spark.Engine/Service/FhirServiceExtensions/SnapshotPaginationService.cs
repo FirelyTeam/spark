@@ -30,6 +30,7 @@ internal class SnapshotPaginationService : ISnapshotPagination
     private readonly Snapshot _snapshot;
     private readonly IFhirModel _fhirModel;
     private readonly ResourceResolver _resourceResolver;
+    private readonly int _includeIterationDepth;
 
     public SnapshotPaginationService(
         IFhirIndex fhirIndex,
@@ -39,7 +40,8 @@ internal class SnapshotPaginationService : ISnapshotPagination
         ISnapshotPaginationCalculator snapshotPaginationCalculator,
         Snapshot snapshot,
         IFhirModel fhirModel,
-        ResourceResolver resourceResolver
+        ResourceResolver resourceResolver,
+        int includeIterationDepth = SearchSettings.DefaultIncludeIterationDepth
     )
     {
         _fhirIndex = fhirIndex ?? throw new ArgumentNullException(nameof(fhirIndex));
@@ -51,6 +53,7 @@ internal class SnapshotPaginationService : ISnapshotPagination
         _fhirModel = fhirModel ?? throw new ArgumentNullException(nameof(fhirModel));
         // FIXME: Throw ArgumentNullException when we have removed the Obsolete constructor in SnapshotPaginationProvider.
         _resourceResolver = resourceResolver;
+        _includeIterationDepth = Math.Max(1, includeIterationDepth);
 
         ElementNavFhirExtensions.PrepareFhirSymbolTableFunctions();
     }
@@ -88,11 +91,8 @@ internal class SnapshotPaginationService : ISnapshotPagination
         var keys = _snapshotPaginationCalculator.GetKeysForPage(_snapshot, offset).ToArray();
         var entries = (await _fhirStore.GetAsync(keys, _snapshot.Elements).ConfigureAwait(false)).ToList();
         entries = SortEntriesBySnapshotKeys(entries, keys);
-        var included = await GetIncludesRecursiveForAsync(entries, _snapshot.Includes).ConfigureAwait(false);
-        AppendResourceEntries(entries, included);
 
-        var revIncluded = await GetRevIncludeAsync(entries, _snapshot.ReverseIncludes);
-        AppendResourceEntries(entries, revIncluded);
+        await AppendIncludeEntriesAsync(entries).ConfigureAwait(false);
 
         _transfer.Externalize(entries);
         bundle.Append(entries);
@@ -139,82 +139,144 @@ internal class SnapshotPaginationService : ISnapshotPagination
         }
     }
 
-    /// <summary>
-    /// Appends entries brought in by _include/_revinclude, skipping resources that are already present so that
-    /// each resource occurs once in the searchset Bundle, per https://hl7.org/fhir/search.html#revinclude.
-    /// Uniqueness is per resource identity (Type/id), not per versioned key: _include references and reverse
-    /// index entries are resolved without a version. The first occurrence wins, so a resource that is both a
-    /// match and an inclusion remains a match. Bundles other than searchset (e.g. history) are not
-    /// deduplicated, since they may legitimately contain several versions of the same resource.
-    /// </summary>
-    private void AppendResourceEntries(List<Entry> entries, IList<Entry> appendage)
-    {
-        if (_snapshot.Type != Bundle.BundleType.Searchset)
-        {
-            entries.Append(appendage);
-            return;
-        }
-
-        var present = new HashSet<string>(entries.Select(GetResourceIdentity));
-        foreach (var entry in appendage)
-        {
-            if (present.Add(GetResourceIdentity(entry)))
-            {
-                entries.Add(entry);
-            }
-        }
-    }
-
     private static string GetResourceIdentity(Entry entry)
     {
-        return $"{entry.Key.TypeName}/{entry.Key.ResourceId}";
+        return GetResourceIdentity(entry.Key);
     }
 
-    private async Task<List<Entry>> GetIncludesRecursiveForAsync(List<Entry> entries, IEnumerable<string> includes)
+    private static string GetResourceIdentity(IKey key)
     {
-        List<Entry> included = [];
-        var latest = await GetIncludesForAsync(entries, includes).ConfigureAwait(false);
-        int previousCount;
-        do
+        return $"{key.TypeName}/{key.ResourceId}";
+    }
+
+    private static bool IsIterate(string directive)
+    {
+        return directive.StartsWith(Snapshot.IteratePrefix, StringComparison.Ordinal);
+    }
+
+    private static string StripIterateMarker(string directive)
+    {
+        return IsIterate(directive) ? directive[Snapshot.IteratePrefix.Length..] : directive;
+    }
+
+    /// <summary>
+    /// Appends the resources brought in by _include and _revinclude to the entries of the page. A plain directive
+    /// applies one level deep to the search matches. A directive carrying the :iterate marker then chains over
+    /// the results of all directives together: the iterating passes run in shared rounds, each round fed by each
+    /// resource the previous round added, in either direction, up to the configured iteration depth. Per
+    /// https://hl7.org/fhir/search.html#modifieriterate, the :iterate modifier indicates that "an inclusion
+    /// directive should be applied to an included resource instead of the matching resource", and per
+    /// https://hl7.org/fhir/search.html#revinclude an iterated include follows references "to any other
+    /// included observation" - each pass is fed by what the previous pass included, across all directives,
+    /// not by what the same directive found.
+    ///
+    /// Each resource occurs once in a searchset Bundle, so a single seen-guard over resource identity (Type/id)
+    /// both keeps the rounds terminating when references form cycles and decides which directive wins. Identity
+    /// is used because _include references and reverse index entries are resolved without a version, and a store
+    /// hands out fresh Entry instances for each read. The first occurrence wins, so a resource that is both a
+    /// match and an inclusion remains a match.
+    /// </summary>
+    private async Task AppendIncludeEntriesAsync(List<Entry> entries)
+    {
+        IReadOnlyList<string> includes = _snapshot.Includes ?? [];
+        IReadOnlyList<string> reverseIncludes = _snapshot.ReverseIncludes ?? [];
+        if (includes.Count == 0 && reverseIncludes.Count == 0)
+            return;
+
+        // Only searchset snapshots ever carry include directives, so deduplication always applies here.
+        HashSet<string> present = [.. entries.Select(GetResourceIdentity)];
+        bool IsNew(IKey key) => present.Add(GetResourceIdentity(key));
+
+        // Non-iterating directives apply once, against the search matches only: _revinclude finds resources
+        // referring to the resources found by the search itself, not to resources brought in by _include.
+        List<Entry> additions = [];
+
+        foreach (string include in includes.Where(include => !IsIterate(include)))
         {
-            previousCount = included.Count;
-            included.AppendDistinct(latest);
-            latest = await GetIncludesForAsync(latest, includes).ConfigureAwait(false);
-        } while (included.Count > previousCount);
-        return included;
+            SearchParameter searchParameter = IncludeToSearchParameter(include);
+            if (searchParameter == null)
+                continue;
+
+            List<IKey> identifiers = [.. GetIncludeKeys(entries, searchParameter).Where(IsNew)];
+            if (identifiers.Count > 0)
+            {
+                additions.AddRange((await _fhirStore.GetAsync(identifiers).ConfigureAwait(false)).ToList());
+            }
+        }
+
+        List<IKey> matchKeys = [.. entries.Select(entry => entry.Key)];
+        foreach (string revInclude in reverseIncludes.Where(revInclude => !IsIterate(revInclude)))
+        {
+            IEnumerable<IKey> found = await GetReverseIncludeKeysAsync(matchKeys, [revInclude]).ConfigureAwait(false);
+            List<IKey> identifiers = [.. found.Where(IsNew)];
+            if (identifiers.Count > 0)
+            {
+                additions.AddRange((await _fhirStore.GetAsync(identifiers).ConfigureAwait(false)).ToList());
+            }
+        }
+
+        entries.AddRange(additions);
+
+        List<string> iterateRevDirectives = reverseIncludes.Where(IsIterate).Select(StripIterateMarker).ToList();
+        List<SearchParameter> iterateIncludeParameters =
+        [
+            .. includes
+                .Where(IsIterate)
+                .Select(IncludeToSearchParameter)
+                .Where(searchParameter => searchParameter != null)
+        ];
+
+        if (iterateIncludeParameters.Count == 0 && iterateRevDirectives.Count == 0)
+            return;
+
+        // The first round iterates over the matches and the additions of the plain directives; each later round
+        // iterates over what the previous round added.
+        List<Entry> frontier = [.. entries];
+        for (int round = 0; round < _includeIterationDepth && frontier.Count > 0; round++)
+        {
+            var candidates = new List<IKey>();
+
+            foreach (SearchParameter searchParameter in iterateIncludeParameters)
+            {
+                candidates.AddRange(GetIncludeKeys(frontier, searchParameter));
+            }
+
+            if (iterateRevDirectives.Count > 0)
+            {
+                candidates.AddRange(await GetReverseIncludeKeysAsync(
+                    [.. frontier.Select(entry => entry.Key)], iterateRevDirectives).ConfigureAwait(false));
+            }
+
+            List<IKey> identifiers = [.. candidates.Where(IsNew)];
+            if (identifiers.Count == 0)
+                break;
+
+            frontier = [.. await _fhirStore.GetAsync(identifiers).ConfigureAwait(false)];
+            entries.AddRange(frontier);
+        }
     }
 
-    private async Task<List<Entry>> GetIncludesForAsync(List<Entry> entries, IEnumerable<string> includes)
+    /// <summary>
+    /// Collects the resources referenced by the given search parameter from the resources of the frontier entries.
+    /// </summary>
+    private IEnumerable<IKey> GetIncludeKeys(IEnumerable<Entry> frontier, SearchParameter searchParameter)
     {
-        if (includes == null || !includes.Any())
-            return [];
+        IEnumerable<Resource> resources = frontier.GetResources();
+        IEnumerable<string> references = _resourceResolver == null
+            ? resources.GetReferences(searchParameter.Path)
+            : resources.SelectMany(resource => GetIncludeReferences(resource, [searchParameter]));
 
-        var searchParameters = includes
-            .Select(IncludeToSearchParameter)
-            .Where(searchParameter => searchParameter != null)
-            .ToArray();
-        var resources = entries.GetResources();
-        var references = _resourceResolver == null
-            ? resources.GetReferences(searchParameters.SelectMany(searchParameter => searchParameter.Path))
-            : resources.SelectMany(resource => GetIncludeReferences(resource, searchParameters));
-        var identifiers = references
-            .Distinct()
-            .Select(IKey (reference) => Key.ParseOperationPath(reference))
-            .ToList();
-        return (await _fhirStore.GetAsync(identifiers).ConfigureAwait(false)).ToList();
+        return references.Select(Key.ParseOperationPath);
     }
 
-        
-    private async Task<IList<Entry>> GetRevIncludeAsync(List<Entry> entries, IEnumerable<string> revIncludes)
+    /// <summary>
+    /// Asks the index which resources refer to the frontier through the reverse include parameters of the given
+    /// directives. The index understands the plain Type:parameter form; the :iterate marker has been stripped.
+    /// </summary>
+    private async Task<IEnumerable<IKey>> GetReverseIncludeKeysAsync(IList<IKey> frontier, IList<string> directives)
     {
-        if (revIncludes == null || !revIncludes.Any())
-            return [];
-
-        var searchResults = await _fhirIndex.GetReverseIncludesAsync(entries.Select(e => e.Key).ToList(), revIncludes.ToList());
-        if (!searchResults.Any())
-            return [];
-
-        return await _fhirStore.GetAsync(searchResults.Select(Key.ParseOperationPath)).ConfigureAwait(false);
+        SearchResults searchResults = await _fhirIndex.GetReverseIncludesAsync(frontier, directives).ConfigureAwait(false);
+        return searchResults.Select(IKey (reference) => Key.ParseOperationPath(reference));
     }
 
     private void BuildLinks(Bundle bundle, int? offset = null)
@@ -257,7 +319,7 @@ internal class SnapshotPaginationService : ISnapshotPagination
 
     private SearchParameter IncludeToSearchParameter(string include)
     {
-        var include_ = include.Split(':');
+        var include_ = StripIterateMarker(include).Split(':');
         var resource = include_.FirstOrDefault();
         var parameterName = include_.Skip(1).FirstOrDefault();
         var searchParameter = _fhirModel.SearchParameters
