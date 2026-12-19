@@ -17,6 +17,13 @@ public class Snapshot
     private const int MAX_PAGE_SIZE = 100;
     public const int DEFAULT_PAGE_SIZE = 20;
 
+    /// <summary>
+    /// Prefix marking a directive in Includes/ReverseIncludes as carrying the :iterate modifier,
+    /// e.g. "iterate:Patient:link" for the query parameter _include:iterate=Patient:link
+    /// (https://hl7.org/fhir/search.html#revinclude). A directive without the prefix is applied one level deep.
+    /// </summary>
+    public const string IteratePrefix = "iterate:";
+
     public string Id { get; set; }
     public string GroupId { get; private init; }
     public int StartIndex { get; private init; }

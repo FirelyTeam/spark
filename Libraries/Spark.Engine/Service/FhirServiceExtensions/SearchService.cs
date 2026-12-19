@@ -111,11 +111,19 @@ public class SearchService : ISearchService
             keys.ToList(),
             GetFirstSort(searchCommand),
             searchCommand.Count,
-            searchCommand.Include.Select(include => include.Item1).ToList(),
-            searchCommand.RevInclude.Select(revInclude => revInclude.Item1).ToList(),
+            searchCommand.Include.Select(EncodeInclude).ToList(),
+            searchCommand.RevInclude.Select(EncodeInclude).ToList(),
             GetSubsetElements(type, searchCommand),
             outcome
         );
+    }
+
+    /// <summary>Stores the :iterate modifier as the marker prefix used by Snapshot.Includes.</summary>
+    private static string EncodeInclude((string, IncludeModifier) include)
+    {
+        return include.Item2 == IncludeModifier.Iterate
+            ? Snapshot.IteratePrefix + include.Item1
+            : include.Item1;
     }
 
     /// <summary>The self link with the parameters that shape the result, so that paging can repeat the search.</summary>
@@ -139,12 +147,20 @@ public class SearchService : ISearchService
 
         if (searchCommand.Include.Any())
         {
-            selflink = selflink.AddParam(SearchParams.SEARCH_PARAM_INCLUDE, searchCommand.Include.Select(inc => inc.Item1).ToArray());
+            // In the canonical notation the modifier is part of the parameter name, not the value:
+            // _include:iterate=Type:parameter (https://hl7.org/fhir/search.html#revinclude).
+            selflink = selflink.AddParam(SearchParams.SEARCH_PARAM_INCLUDE,
+                searchCommand.Include.Where(inc => inc.Item2 != IncludeModifier.Iterate).Select(inc => inc.Item1).ToArray());
+            selflink = selflink.AddParam(SearchParams.SEARCH_PARAM_INCLUDE + ":iterate",
+                searchCommand.Include.Where(inc => inc.Item2 == IncludeModifier.Iterate).Select(inc => inc.Item1).ToArray());
         }
 
         if (searchCommand.RevInclude.Any())
         {
-            selflink = selflink.AddParam(SearchParams.SEARCH_PARAM_REVINCLUDE, searchCommand.RevInclude.Select(inc => inc.Item1).ToArray());
+            selflink = selflink.AddParam(SearchParams.SEARCH_PARAM_REVINCLUDE,
+                searchCommand.RevInclude.Where(inc => inc.Item2 != IncludeModifier.Iterate).Select(inc => inc.Item1).ToArray());
+            selflink = selflink.AddParam(SearchParams.SEARCH_PARAM_REVINCLUDE + ":iterate",
+                searchCommand.RevInclude.Where(inc => inc.Item2 == IncludeModifier.Iterate).Select(inc => inc.Item1).ToArray());
         }
 
         return selflink;
