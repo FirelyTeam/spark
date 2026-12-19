@@ -96,6 +96,7 @@ internal class SnapshotPaginationService : ISnapshotPagination
 
         _transfer.Externalize(entries);
         bundle.Append(entries);
+        SetSearchEntryModes(bundle, entries, keys);
 
         if (offset is null or 0 && _snapshot.Outcome != null)
             bundle.AppendOutcome(_snapshot.Outcome);
@@ -113,6 +114,29 @@ internal class SnapshotPaginationService : ISnapshotPagination
         return entries
             .OrderBy(entry => keyOrder.GetValueOrDefault(entry.Key.ToOperationPath(), int.MaxValue))
             .ToList();
+    }
+
+    /// <summary>
+    /// Tags the entries of a searchset Bundle with their search mode, per https://hl7.org/fhir/search.html#revinclude:
+    /// "match" for entries found by the search itself, "include" for entries added via _include/_revinclude. If a
+    /// resource is both a match and an inclusion, match takes precedence.
+    /// </summary>
+    private static void SetSearchEntryModes(Bundle bundle, IReadOnlyList<Entry> entries, IKey[] matchKeys)
+    {
+        if (bundle.Type != Bundle.BundleType.Searchset)
+            return;
+
+        var matchKeyPaths = new HashSet<string>(matchKeys.Select(key => key.ToOperationPath()));
+
+        // Bundle.Append(IEnumerable<Entry>) added exactly one component per entry, in order,
+        // so bundle.Entry aligns with entries (OperationOutcome entries are appended after this call).
+        for (var i = 0; i < entries.Count; i++)
+        {
+            var mode = matchKeyPaths.Contains(entries[i].Key.ToOperationPath())
+                ? Bundle.SearchEntryMode.Match
+                : Bundle.SearchEntryMode.Include;
+            bundle.Entry[i].Search = new Bundle.SearchComponent { Mode = mode };
+        }
     }
 
     private async Task<List<Entry>> GetIncludesRecursiveForAsync(List<Entry> entries, IEnumerable<string> includes)
