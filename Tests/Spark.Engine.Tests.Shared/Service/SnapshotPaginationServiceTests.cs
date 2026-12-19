@@ -9,6 +9,7 @@ using Hl7.Fhir.Model;
 using Hl7.Fhir.Specification;
 using Moq;
 using Spark.Engine.Core;
+using Spark.Engine.Extensions;
 using Spark.Engine.Interfaces;
 using Spark.Engine.Search;
 using Spark.Engine.Service;
@@ -59,9 +60,8 @@ public class SnapshotPaginationServiceTests
             resourceResolver);
     }
 
-    private static ISnapshotPagination CreateService(Snapshot snapshot, IFhirStore fhirStore)
+    private static ISnapshotPagination CreateService(Snapshot snapshot, IFhirStore fhirStore, IFhirIndex fhirIndex = null)
     {
-        var mockFhirIndex = new Mock<IFhirIndex>();
         var mockTransfer = new Mock<ITransfer>();
         var mockLocalhost = new Mock<ILocalhost>();
         var calculator = new SnapshotPaginationCalculator();
@@ -77,7 +77,7 @@ public class SnapshotPaginationServiceTests
             new PocoStructureDefinitionSummaryProvider());
 
         return new SnapshotPaginationService(
-            mockFhirIndex.Object,
+            fhirIndex ?? new Mock<IFhirIndex>().Object,
             fhirStore,
             mockTransfer.Object,
             mockLocalhost.Object,
@@ -223,5 +223,141 @@ public class SnapshotPaginationServiceTests
                 It.IsAny<IEnumerable<IKey>>(),
                 It.Is<IEnumerable<string>>(elements => elements.SequenceEqual(expectedElements))),
             Times.Once);
+    }
+
+    [Fact]
+    public async Task GetPageAsync_WithForwardInclude_MarksEntriesWithMatchAndIncludeSearchMode()
+    {
+        // Per https://hl7.org/fhir/search.html#revinclude, entries brought in by _include must be marked with
+        // search.mode "include", while the actual matches are marked "match".
+        Snapshot snapshot = Snapshot.Create(
+            Bundle.BundleType.Searchset,
+            selfLink: new Uri($"{BaseUrl}/Observation?category=vital-signs"),
+            keys: ["Observation/exam/_history/1"],
+            sortBy: null,
+            count: 1,
+            includes: ["Observation:subject"],
+            reverseIncludes: [],
+            elements: []);
+
+        var observation = new Observation
+        {
+            Id = "exam",
+            Subject = new ResourceReference("Patient/pat1")
+        };
+        var patient = new Patient { Id = "pat1" };
+
+        var entriesByOperationPath = new Dictionary<string, Entry>
+        {
+            ["Observation/exam/_history/1"] = Entry.Create(
+                Bundle.HTTPVerb.GET,
+                Key.ParseOperationPath("Observation/exam/_history/1"),
+                observation),
+            ["Patient/pat1"] = Entry.Create(
+                Bundle.HTTPVerb.GET,
+                Key.ParseOperationPath("Patient/pat1"),
+                patient),
+        };
+        IFhirStore fhirStore = CreateStoreReturning(entriesByOperationPath);
+
+        ISnapshotPagination service = CreateService(snapshot, fhirStore);
+
+        Bundle bundle = await service.GetPageAsync();
+
+        Assert.Equal(2, bundle.Entry.Count);
+        // Included entries must not inflate Bundle.total.
+        Assert.Equal(1, bundle.Total);
+
+        Bundle.EntryComponent matchEntry = bundle.Entry.Single(entry => entry.Resource is Observation);
+        Bundle.EntryComponent includeEntry = bundle.Entry.Single(entry => entry.Resource is Patient);
+
+        Assert.NotNull(matchEntry.Search);
+        Assert.Equal(Bundle.SearchEntryMode.Match, matchEntry.Search.Mode);
+
+        Assert.NotNull(includeEntry.Search);
+        Assert.Equal(Bundle.SearchEntryMode.Include, includeEntry.Search.Mode);
+    }
+
+    [Fact]
+    public async Task GetPageAsync_WithReverseInclude_MarksEntriesWithMatchAndIncludeSearchMode()
+    {
+        // Same requirement for entries brought in by _revinclude.
+        Snapshot snapshot = Snapshot.Create(
+            Bundle.BundleType.Searchset,
+            selfLink: new Uri($"{BaseUrl}/Patient?_id=pat1"),
+            keys: ["Patient/pat1/_history/1"],
+            sortBy: null,
+            count: 1,
+            includes: [],
+            reverseIncludes: ["Observation:subject"],
+            elements: []);
+
+        var patient = new Patient { Id = "pat1" };
+
+        var entriesByOperationPath = new Dictionary<string, Entry>
+        {
+            ["Patient/pat1/_history/1"] = Entry.Create(
+                Bundle.HTTPVerb.GET,
+                Key.ParseOperationPath("Patient/pat1/_history/1"),
+                patient),
+            ["Observation/obs1"] = Entry.Create(
+                Bundle.HTTPVerb.GET,
+                Key.ParseOperationPath("Observation/obs1"),
+                new Observation
+                {
+                    Id = "obs1",
+                    Subject = new ResourceReference("Patient/pat1")
+                }),
+            ["Observation/obs2"] = Entry.Create(
+                Bundle.HTTPVerb.GET,
+                Key.ParseOperationPath("Observation/obs2"),
+                new Observation
+                {
+                    Id = "obs2",
+                    Subject = new ResourceReference("Patient/pat1")
+                }),
+        };
+        IFhirStore fhirStore = CreateStoreReturning(entriesByOperationPath);
+
+        var searchResults = new SearchResults { "Observation/obs1", "Observation/obs2" };
+        var mockFhirIndex = new Mock<IFhirIndex>();
+        mockFhirIndex
+            .Setup(index => index.GetReverseIncludesAsync(It.IsAny<IList<IKey>>(), It.IsAny<IList<string>>()))
+            .ReturnsAsync(searchResults);
+
+        ISnapshotPagination service = CreateService(snapshot, fhirStore, mockFhirIndex.Object);
+
+        Bundle bundle = await service.GetPageAsync();
+
+        Assert.Equal(3, bundle.Entry.Count);
+        // RevIncluded entries must not inflate Bundle.total.
+        Assert.Equal(1, bundle.Total);
+
+        Bundle.EntryComponent matchEntry = bundle.Entry.Single(entry => entry.Resource is Patient);
+        Bundle.EntryComponent[] includeEntries = bundle.Entry.Where(entry => entry.Resource is Observation).ToArray();
+
+        Assert.Equal(2, includeEntries.Length);
+        Assert.NotNull(matchEntry.Search);
+        Assert.Equal(Bundle.SearchEntryMode.Match, matchEntry.Search.Mode);
+
+        foreach (Bundle.EntryComponent includeEntry in includeEntries)
+        {
+            Assert.NotNull(includeEntry.Search);
+            Assert.Equal(Bundle.SearchEntryMode.Include, includeEntry.Search.Mode);
+        }
+    }
+
+    private static IFhirStore CreateStoreReturning(IReadOnlyDictionary<string, Entry> entriesByOperationPath)
+    {
+        var mockFhirStore = new Mock<IFhirStore>();
+        mockFhirStore
+            .Setup(store => store.GetAsync(It.IsAny<IEnumerable<IKey>>(), It.IsAny<IEnumerable<string>>()))
+            .Returns<IEnumerable<IKey>, IEnumerable<string>>(
+                (keys, _) => Task.FromResult<IList<Entry>>(
+                    keys
+                        .Select(key => entriesByOperationPath.GetValueOrDefault(key.ToOperationPath()))
+                        .Where(entry => entry != null)
+                        .ToList()));
+        return mockFhirStore.Object;
     }
 }
