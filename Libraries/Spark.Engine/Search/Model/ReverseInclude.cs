@@ -6,39 +6,39 @@
  */
 
 using System;
-using System.Text.RegularExpressions;
+using System.Linq;
 
 namespace Spark.Engine.Search.Model;
 
 public class ReverseInclude
 {
-    private static Regex _pattern = new Regex(@"(?<resourcetype>[^\.]+):(?<searchpath>.*)");
-
     public string ResourceType { get; set; }
     public string SearchPath { get; set; }
+    public string TargetType { get; set; }
 
     /// <summary>
-    /// Expected format: ResourceType.searchParameter[.searchParameter]*
+    /// Per https://hl7.org/fhir/search.html#revinclude, a directive has the format
+    /// "[resource]:[parameter]:[targetType]", where [parameter] may be a dotted chain of
+    /// search parameters and the targetType is optional. Colons only separate the components,
+    /// so the split is on colons with at most three segments.
     /// </summary>
     /// <param name="reverseInclude"></param>
-    /// <returns>ReverseInclude instance with ResourceType is everything before the first dot, and SearchPath everything after it.</returns>
+    /// <returns>ReverseInclude instance with ResourceType, the chained SearchPath, and the optional TargetType.</returns>
     public static ReverseInclude Parse(string reverseInclude)
     {
         ArgumentNullException.ThrowIfNull(reverseInclude);
 
-        // _revinclude should have the following format: ResourceType.searchParameter[.searchParameter]*
-        // so we simply split in on the first dot.
-
-        var result = new ReverseInclude();
-        var match = _pattern.Match(reverseInclude);
-        if (match.Groups.Count < 2)
+        string[] parts = reverseInclude.Split(':');
+        if (parts.Length is < 2 or > 3 || parts.Any(string.IsNullOrEmpty))
         {
-            throw new ArgumentException(string.Format("reverseInclude '{0}' does not adhere to the format 'ResourceType.searchParameter[.searchParameter]*'", reverseInclude));
+            throw new ArgumentException(string.Format("reverseInclude '{0}' does not adhere to the format 'ResourceType.searchParameter[.searchParameter][:targetType]'", reverseInclude));
         }
 
-        result.ResourceType = match.Groups["resourcetype"].Captures[0].Value;
-        result.SearchPath = match.Groups["searchpath"].Captures[0].Value;
-
-        return result;
+        return new ReverseInclude
+        {
+            ResourceType = parts[0],
+            SearchPath = parts[1],
+            TargetType = parts.Length == 3 ? parts[2] : null,
+        };
     }
 }
