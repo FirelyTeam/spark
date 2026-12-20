@@ -677,8 +677,6 @@ public class MongoSearcher
 
     public async Task<SearchResults> GetReverseIncludesAsync(IList<IKey> keys, IList<string> revIncludes)
     {
-        BsonString[] internalIds = keys.Select(k => BsonString.Create(String.Format("{0}/{1}", k.TypeName, k.ResourceId))).ToArray();
-
         SearchResults results = new SearchResults();
 
         if (keys != null && revIncludes != null)
@@ -690,6 +688,20 @@ public class MongoSearcher
                 {
                     var searchParamter = _fhirModel.FindSearchParameter(ri.ResourceType, ri.SearchPath);
                     if (searchParamter == null || searchParamter.Type != SearchParamType.Reference)
+                    {
+                        continue;
+                    }
+
+                    // The optional third directive component is "a specific resource type (for when a search
+                    // parameter refers to references of multiple types)"
+                    // (https://hl7.org/fhir/search.html#revinclude), so only frontier keys of that type may
+                    // start the join.
+                    IEnumerable<IKey> joinKeys = ri.TargetType is null
+                        ? keys
+                        : keys.Where(k => k.TypeName == ri.TargetType);
+
+                    BsonString[] internalIds = joinKeys.Select(k => BsonString.Create(String.Format("{0}/{1}", k.TypeName, k.ResourceId))).ToArray();
+                    if (internalIds.Length == 0)
                     {
                         continue;
                     }

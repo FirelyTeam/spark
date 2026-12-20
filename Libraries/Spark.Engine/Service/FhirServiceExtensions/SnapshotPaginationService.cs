@@ -193,11 +193,11 @@ internal class SnapshotPaginationService : ISnapshotPagination
 
         foreach (string include in includes.Where(include => !IsIterate(include)))
         {
-            SearchParameter searchParameter = IncludeToSearchParameter(include);
-            if (searchParameter == null)
+            IncludeDirective directive = ParseIncludeDirective(include);
+            if (directive == null)
                 continue;
 
-            List<IKey> identifiers = [.. GetIncludeKeys(entries, searchParameter).Where(IsNew)];
+            List<IKey> identifiers = [.. GetIncludeKeys(entries, directive).Where(IsNew)];
             if (identifiers.Count > 0)
             {
                 additions.AddRange((await _fhirStore.GetAsync(identifiers).ConfigureAwait(false)).ToList());
@@ -218,15 +218,15 @@ internal class SnapshotPaginationService : ISnapshotPagination
         entries.AddRange(additions);
 
         List<string> iterateRevDirectives = reverseIncludes.Where(IsIterate).Select(StripIterateMarker).ToList();
-        List<SearchParameter> iterateIncludeParameters =
+        List<IncludeDirective> iterateIncludeDirectives =
         [
             .. includes
                 .Where(IsIterate)
-                .Select(IncludeToSearchParameter)
-                .Where(searchParameter => searchParameter != null)
+                .Select(ParseIncludeDirective)
+                .Where(directive => directive != null)
         ];
 
-        if (iterateIncludeParameters.Count == 0 && iterateRevDirectives.Count == 0)
+        if (iterateIncludeDirectives.Count == 0 && iterateRevDirectives.Count == 0)
             return;
 
         // The first round iterates over the matches and the additions of the plain directives; each later round
@@ -236,9 +236,9 @@ internal class SnapshotPaginationService : ISnapshotPagination
         {
             var candidates = new List<IKey>();
 
-            foreach (SearchParameter searchParameter in iterateIncludeParameters)
+            foreach (IncludeDirective directive in iterateIncludeDirectives)
             {
-                candidates.AddRange(GetIncludeKeys(frontier, searchParameter));
+                candidates.AddRange(GetIncludeKeys(frontier, directive));
             }
 
             if (iterateRevDirectives.Count > 0)
@@ -257,16 +257,21 @@ internal class SnapshotPaginationService : ISnapshotPagination
     }
 
     /// <summary>
-    /// Collects the resources referenced by the given search parameter from the resources of the frontier entries.
+    /// Collects the resources referenced by the directive's search parameter from the resources of the frontier
+    /// entries. A directive may name a target type, "a specific resource type (for when a search parameter refers
+    /// to references of multiple types)" (https://hl7.org/fhir/search.html#revinclude); it then follows only the
+    /// references of that type.
     /// </summary>
-    private IEnumerable<IKey> GetIncludeKeys(IEnumerable<Entry> frontier, SearchParameter searchParameter)
+    private IEnumerable<IKey> GetIncludeKeys(IEnumerable<Entry> frontier, IncludeDirective directive)
     {
         IEnumerable<Resource> resources = frontier.GetResources();
         IEnumerable<string> references = _resourceResolver == null
-            ? resources.GetReferences(searchParameter.Path)
-            : resources.SelectMany(resource => GetIncludeReferences(resource, [searchParameter]));
+            ? resources.GetReferences(directive.SearchParameter.Path)
+            : resources.SelectMany(resource => GetIncludeReferences(resource, [directive.SearchParameter]));
 
-        return references.Select(Key.ParseOperationPath);
+        return references
+            .Select(Key.ParseOperationPath)
+            .Where(key => directive.TargetType is null || key.TypeName == directive.TargetType);
     }
 
     /// <summary>
@@ -317,17 +322,32 @@ internal class SnapshotPaginationService : ISnapshotPagination
         return baseUrl.AddParam(FhirParameter.Offset, offset.ToString());
     }
 
-    private SearchParameter IncludeToSearchParameter(string include)
+    /// <summary>
+    /// Splits an include directive into "[resource]:[parameter]:[targetType]"
+    /// (https://hl7.org/fhir/search.html#revinclude) and resolves the search parameter; null when the parameter
+    /// does not exist. The targetType is optional.
+    /// </summary>
+    private IncludeDirective ParseIncludeDirective(string include)
     {
-        var include_ = StripIterateMarker(include).Split(':');
+        string[] include_ = StripIterateMarker(include).Split(':');
         var resource = include_.FirstOrDefault();
         var parameterName = include_.Skip(1).FirstOrDefault();
         var searchParameter = _fhirModel.SearchParameters
             .FirstOrDefault(parameter =>
                 parameter.Resource == resource && parameter.Name == parameterName
             );
-        return searchParameter;
+        if (searchParameter == null)
+            return null;
+
+        string targetType = include_.Length > 2 && include_[2].Length > 0 ? include_[2] : null;
+        return new IncludeDirective(searchParameter, targetType);
     }
+
+    /// <summary>
+    /// A resolved _include directive: the search parameter to follow, plus the optional resource type the
+    /// followed references must have.
+    /// </summary>
+    private sealed record IncludeDirective(SearchParameter SearchParameter, string TargetType);
 
     // FIXME: Move this ResourceExtensions or some other better place.
     private IEnumerable<string> GetIncludeReferences(Resource resource, IEnumerable<SearchParameter> searchParameters)

@@ -784,10 +784,11 @@ public class SnapshotPaginationServiceTests
     public async Task GetPageAsync_SuffixIterateModifier_IsNotTreatedAsIterate()
     {
         // The canonical R5 notation for the iterate modifier is the prefix form
-        // (_include:iterate=Type:parameter). A third component in Type:parameter:third is
-        // the (unsupported) _include targetTypes position, not a modifier: it must be
-        // ignored, leaving a single-level include. This documents a deliberate decision -
-        // modern HAPI even rejects such values with an error.
+        // (_include:iterate=Type:parameter). A third component in Type:parameter:third is the targetType
+        // position ("[_include|_revinclude]=[resource]:[parameter]:[targetType]",
+        // https://hl7.org/fhir/search.html#revinclude), not a modifier - so it must not switch the
+        // directive to iterating. Here "iterate" names no resource type, so no reference is followed
+        // and the chain stops at the match.
         Snapshot snapshot = Snapshot.Create(
             Bundle.BundleType.Searchset,
             selfLink: new Uri($"{BaseUrl}/Patient?name=c"),
@@ -820,7 +821,7 @@ public class SnapshotPaginationServiceTests
         Bundle bundle = await service.GetPageAsync();
 
         Assert.Equal(
-            ["c", "b"],
+            ["c"],
             bundle.Entry.Select(entry => entry.Resource?.Id));
     }
 
@@ -1246,6 +1247,123 @@ public class SnapshotPaginationServiceTests
         Assert.Equal(Bundle.SearchEntryMode.Match, bundle.Entry[0].Search.Mode);
         Assert.Equal(Bundle.SearchEntryMode.Include, bundle.Entry[1].Search.Mode);
         Assert.Equal(Bundle.SearchEntryMode.Include, bundle.Entry[2].Search.Mode);
+        Assert.Equal(1, bundle.Total);
+    }
+
+    /// <summary>
+    /// A directive may carry a third component: "[_include|_revinclude]=[resource]:[parameter]:[targetType]",
+    /// where [targetType] is "a specific resource type (for when a search parameter refers to references
+    /// of multiple types)" (https://hl7.org/fhir/search.html#revinclude). _include=Observation:performer:Practitioner
+    /// must therefore follow only the Practitioner references of the matched resources and leave the Device
+    /// references alone. Observation.performer is used because it exists in all five versions and is one of
+    /// those multi-target search parameters.
+    /// </summary>
+    [Fact]
+    public async Task GetPageAsync_IncludeWithTargetType_FollowsOnlyReferencesOfThatTargetType()
+    {
+        Snapshot snapshot = Snapshot.Create(
+            Bundle.BundleType.Searchset,
+            selfLink: new Uri($"{BaseUrl}/Observation?category=vital-signs"),
+            keys: ["Observation/o1/_history/1"],
+            sortBy: null,
+            count: 1,
+            includes: ["Observation:performer:Practitioner"],
+            reverseIncludes: [],
+            elements: []);
+
+        var entriesByOperationPath = new Dictionary<string, Entry>
+        {
+            ["Observation/o1/_history/1"] = Entry.Create(
+                Bundle.HTTPVerb.GET,
+                Key.ParseOperationPath("Observation/o1/_history/1"),
+                new Observation
+                {
+                    Id = "o1",
+                    Performer =
+                    [
+                        new ResourceReference("Practitioner/pr1"),
+                        new ResourceReference("Device/dev1"),
+                    ]
+                }),
+            ["Practitioner/pr1"] = Entry.Create(
+                Bundle.HTTPVerb.GET,
+                Key.ParseOperationPath("Practitioner/pr1"),
+                new Practitioner { Id = "pr1" }),
+            // Without the :Practitioner filter this Device reference would be followed too, so the
+            // assertion that the bundle holds exactly two entries also pins the filter.
+            ["Device/dev1"] = Entry.Create(
+                Bundle.HTTPVerb.GET,
+                Key.ParseOperationPath("Device/dev1"),
+                new Device { Id = "dev1" }),
+        };
+        IFhirStore fhirStore = CreateStoreReturning(entriesByOperationPath);
+
+        ISnapshotPagination service = CreateService(snapshot, fhirStore);
+
+        Bundle bundle = await service.GetPageAsync();
+
+        Assert.Equal(
+            ["Observation/o1", "Practitioner/pr1"],
+            bundle.Entry.Select(entry => $"{entry.Resource!.TypeName}/{entry.Resource.Id}").Order(StringComparer.Ordinal));
+        Assert.DoesNotContain("Device/dev1", bundle.Entry.Select(entry => $"{entry.Resource!.TypeName}/{entry.Resource.Id}"));
+        Assert.Equal(
+            Bundle.SearchEntryMode.Include,
+            bundle.Entry.Single(entry => entry.Resource!.Id == "pr1").Search.Mode);
+        Assert.Equal(1, bundle.Total);
+    }
+
+    /// <summary>
+    /// The target type applies to iterating directives as well: _include:iterate=
+    /// Observation:performer:Practitioner iterates performer references but only the ones that point at
+    /// a Practitioner. Without the targetType component the Device performer would be brought into the
+    /// bundle as well. Observation.performer is multi-target in all five versions.
+    /// </summary>
+    [Fact]
+    public async Task GetPageAsync_IterateIncludeWithTargetType_FiltersTheIteratedReferences()
+    {
+        Snapshot snapshot = Snapshot.Create(
+            Bundle.BundleType.Searchset,
+            selfLink: new Uri($"{BaseUrl}/Observation?category=vital-signs"),
+            keys: ["Observation/o1/_history/1"],
+            sortBy: null,
+            count: 1,
+            includes: ["iterate:Observation:performer:Practitioner"],
+            reverseIncludes: [],
+            elements: []);
+
+        var entriesByOperationPath = new Dictionary<string, Entry>
+        {
+            ["Observation/o1/_history/1"] = Entry.Create(
+                Bundle.HTTPVerb.GET,
+                Key.ParseOperationPath("Observation/o1/_history/1"),
+                new Observation
+                {
+                    Id = "o1",
+                    Performer =
+                    [
+                        new ResourceReference("Practitioner/pr1"),
+                        new ResourceReference("Device/dev1"),
+                    ]
+                }),
+            ["Practitioner/pr1"] = Entry.Create(
+                Bundle.HTTPVerb.GET,
+                Key.ParseOperationPath("Practitioner/pr1"),
+                new Practitioner { Id = "pr1" }),
+            ["Device/dev1"] = Entry.Create(
+                Bundle.HTTPVerb.GET,
+                Key.ParseOperationPath("Device/dev1"),
+                new Device { Id = "dev1" }),
+        };
+        IFhirStore fhirStore = CreateStoreReturning(entriesByOperationPath);
+
+        ISnapshotPagination service = CreateService(snapshot, fhirStore);
+
+        Bundle bundle = await service.GetPageAsync();
+
+        Assert.Equal(
+            ["Observation/o1", "Practitioner/pr1"],
+            bundle.Entry.Select(entry => $"{entry.Resource!.TypeName}/{entry.Resource.Id}").Order(StringComparer.Ordinal));
+        Assert.DoesNotContain("Device/dev1", bundle.Entry.Select(entry => $"{entry.Resource!.TypeName}/{entry.Resource.Id}"));
         Assert.Equal(1, bundle.Total);
     }
 
