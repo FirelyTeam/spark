@@ -399,10 +399,10 @@ public class SnapshotPaginationServiceTests
         Assert.Single(bundle.Entry, entry => entry.Resource?.Id == "pat1");
         Assert.Equal(
             Bundle.SearchEntryMode.Match,
-            bundle.Entry.Single(entry => entry.Resource?.Id == "exam").Search.Mode);
+            bundle.Entry.Single(entry => entry.Resource?.Id == "exam").Search?.Mode);
         Assert.Equal(
             Bundle.SearchEntryMode.Match,
-            bundle.Entry.Single(entry => entry.Resource?.Id == "pat1").Search.Mode);
+            bundle.Entry.Single(entry => entry.Resource?.Id == "pat1").Search?.Mode);
     }
 
     [Fact]
@@ -463,10 +463,10 @@ public class SnapshotPaginationServiceTests
         Assert.Single(bundle.Entry, entry => entry.Resource?.Id == "pat2");
         Assert.Equal(
             Bundle.SearchEntryMode.Match,
-            bundle.Entry.Single(entry => entry.Resource?.Id == "pat1").Search.Mode);
+            bundle.Entry.Single(entry => entry.Resource?.Id == "pat1").Search?.Mode);
         Assert.Equal(
             Bundle.SearchEntryMode.Match,
-            bundle.Entry.Single(entry => entry.Resource?.Id == "pat2").Search.Mode);
+            bundle.Entry.Single(entry => entry.Resource?.Id == "pat2").Search?.Mode);
         Assert.Equal(2, bundle.Total);
     }
 
@@ -512,9 +512,9 @@ public class SnapshotPaginationServiceTests
         Assert.Equal(
             ["c", "b", "a"],
             bundle.Entry.Select(entry => entry.Resource?.Id));
-        Assert.Equal(Bundle.SearchEntryMode.Match, bundle.Entry[0].Search.Mode);
-        Assert.Equal(Bundle.SearchEntryMode.Include, bundle.Entry[1].Search.Mode);
-        Assert.Equal(Bundle.SearchEntryMode.Include, bundle.Entry[2].Search.Mode);
+        Assert.Equal(Bundle.SearchEntryMode.Match, bundle.Entry[0].Search?.Mode);
+        Assert.Equal(Bundle.SearchEntryMode.Include, bundle.Entry[1].Search?.Mode);
+        Assert.Equal(Bundle.SearchEntryMode.Include, bundle.Entry[2].Search?.Mode);
         Assert.Equal(1, bundle.Total);
     }
 
@@ -559,8 +559,8 @@ public class SnapshotPaginationServiceTests
         Assert.Equal(
             ["b", "a"],
             bundle.Entry.Select(entry => entry.Resource?.Id));
-        Assert.Equal(Bundle.SearchEntryMode.Match, bundle.Entry[0].Search.Mode);
-        Assert.Equal(Bundle.SearchEntryMode.Include, bundle.Entry[1].Search.Mode);
+        Assert.Equal(Bundle.SearchEntryMode.Match, bundle.Entry[0].Search?.Mode);
+        Assert.Equal(Bundle.SearchEntryMode.Include, bundle.Entry[1].Search?.Mode);
         Assert.Equal(2, bundle.Total);
     }
 
@@ -664,9 +664,9 @@ public class SnapshotPaginationServiceTests
         Assert.Equal(
             ["c", "b", "d"],
             bundle.Entry.Select(entry => entry.Resource?.Id));
-        Assert.Equal(Bundle.SearchEntryMode.Match, bundle.Entry[0].Search.Mode);
-        Assert.Equal(Bundle.SearchEntryMode.Include, bundle.Entry[1].Search.Mode);
-        Assert.Equal(Bundle.SearchEntryMode.Include, bundle.Entry[2].Search.Mode);
+        Assert.Equal(Bundle.SearchEntryMode.Match, bundle.Entry[0].Search?.Mode);
+        Assert.Equal(Bundle.SearchEntryMode.Include, bundle.Entry[1].Search?.Mode);
+        Assert.Equal(Bundle.SearchEntryMode.Include, bundle.Entry[2].Search?.Mode);
         Assert.Equal(1, bundle.Total);
     }
 
@@ -731,9 +731,9 @@ public class SnapshotPaginationServiceTests
         Assert.Equal(
             ["a", "b", "c"],
             bundle.Entry.Select(entry => entry.Resource?.Id));
-        Assert.Equal(Bundle.SearchEntryMode.Match, bundle.Entry[0].Search.Mode);
-        Assert.Equal(Bundle.SearchEntryMode.Include, bundle.Entry[1].Search.Mode);
-        Assert.Equal(Bundle.SearchEntryMode.Include, bundle.Entry[2].Search.Mode);
+        Assert.Equal(Bundle.SearchEntryMode.Match, bundle.Entry[0].Search?.Mode);
+        Assert.Equal(Bundle.SearchEntryMode.Include, bundle.Entry[1].Search?.Mode);
+        Assert.Equal(Bundle.SearchEntryMode.Include, bundle.Entry[2].Search?.Mode);
         Assert.Equal(1, bundle.Total);
     }
 
@@ -776,8 +776,8 @@ public class SnapshotPaginationServiceTests
         Assert.Equal(
             ["x", "y"],
             bundle.Entry.Select(entry => entry.Resource?.Id));
-        Assert.Equal(Bundle.SearchEntryMode.Match, bundle.Entry[0].Search.Mode);
-        Assert.Equal(Bundle.SearchEntryMode.Include, bundle.Entry[1].Search.Mode);
+        Assert.Equal(Bundle.SearchEntryMode.Match, bundle.Entry[0].Search?.Mode);
+        Assert.Equal(Bundle.SearchEntryMode.Include, bundle.Entry[1].Search?.Mode);
     }
 
     [Fact]
@@ -1038,9 +1038,9 @@ public class SnapshotPaginationServiceTests
         Assert.Equal(
             ["e1", "p1", "p2"],
             bundle.Entry.Select(entry => entry.Resource?.Id));
-        Assert.Equal(Bundle.SearchEntryMode.Match, bundle.Entry[0].Search.Mode);
-        Assert.Equal(Bundle.SearchEntryMode.Include, bundle.Entry[1].Search.Mode);
-        Assert.Equal(Bundle.SearchEntryMode.Include, bundle.Entry[2].Search.Mode);
+        Assert.Equal(Bundle.SearchEntryMode.Match, bundle.Entry[0].Search?.Mode);
+        Assert.Equal(Bundle.SearchEntryMode.Include, bundle.Entry[1].Search?.Mode);
+        Assert.Equal(Bundle.SearchEntryMode.Include, bundle.Entry[2].Search?.Mode);
         Assert.Equal(1, bundle.Total);
     }
 
@@ -1104,9 +1104,9 @@ public class SnapshotPaginationServiceTests
         Assert.Equal(
             ["md1", "mr1", "pr1"],
             bundle.Entry.Select(entry => entry.Resource?.Id));
-        Assert.Equal(Bundle.SearchEntryMode.Match, bundle.Entry[0].Search.Mode);
-        Assert.Equal(Bundle.SearchEntryMode.Include, bundle.Entry[1].Search.Mode);
-        Assert.Equal(Bundle.SearchEntryMode.Include, bundle.Entry[2].Search.Mode);
+        Assert.Equal(Bundle.SearchEntryMode.Match, bundle.Entry[0].Search?.Mode);
+        Assert.Equal(Bundle.SearchEntryMode.Include, bundle.Entry[1].Search?.Mode);
+        Assert.Equal(Bundle.SearchEntryMode.Include, bundle.Entry[2].Search?.Mode);
         Assert.Equal(1, bundle.Total);
     }
 
@@ -1180,9 +1180,9 @@ public class SnapshotPaginationServiceTests
         Assert.Equal(
             ["p1", "e1", "l1"],
             bundle.Entry.Select(entry => entry.Resource?.Id));
-        Assert.Equal(Bundle.SearchEntryMode.Match, bundle.Entry[0].Search.Mode);
-        Assert.Equal(Bundle.SearchEntryMode.Include, bundle.Entry[1].Search.Mode);
-        Assert.Equal(Bundle.SearchEntryMode.Include, bundle.Entry[2].Search.Mode);
+        Assert.Equal(Bundle.SearchEntryMode.Match, bundle.Entry[0].Search?.Mode);
+        Assert.Equal(Bundle.SearchEntryMode.Include, bundle.Entry[1].Search?.Mode);
+        Assert.Equal(Bundle.SearchEntryMode.Include, bundle.Entry[2].Search?.Mode);
         Assert.Equal(1, bundle.Total);
     }
 
@@ -1244,9 +1244,9 @@ public class SnapshotPaginationServiceTests
         Assert.Equal(
             ["o1", "p1", "e1"],
             bundle.Entry.Select(entry => entry.Resource?.Id));
-        Assert.Equal(Bundle.SearchEntryMode.Match, bundle.Entry[0].Search.Mode);
-        Assert.Equal(Bundle.SearchEntryMode.Include, bundle.Entry[1].Search.Mode);
-        Assert.Equal(Bundle.SearchEntryMode.Include, bundle.Entry[2].Search.Mode);
+        Assert.Equal(Bundle.SearchEntryMode.Match, bundle.Entry[0].Search?.Mode);
+        Assert.Equal(Bundle.SearchEntryMode.Include, bundle.Entry[1].Search?.Mode);
+        Assert.Equal(Bundle.SearchEntryMode.Include, bundle.Entry[2].Search?.Mode);
         Assert.Equal(1, bundle.Total);
     }
 
@@ -1308,7 +1308,7 @@ public class SnapshotPaginationServiceTests
         Assert.DoesNotContain("Device/dev1", bundle.Entry.Select(entry => $"{entry.Resource!.TypeName}/{entry.Resource.Id}"));
         Assert.Equal(
             Bundle.SearchEntryMode.Include,
-            bundle.Entry.Single(entry => entry.Resource!.Id == "pr1").Search.Mode);
+            bundle.Entry.Single(entry => entry.Resource!.Id == "pr1").Search?.Mode);
         Assert.Equal(1, bundle.Total);
     }
 
