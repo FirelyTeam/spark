@@ -767,7 +767,7 @@ public class SnapshotPaginationServiceTests
         ISnapshotPagination service = CreateService(snapshot, mockFhirStore.Object);
 
         System.Threading.Tasks.Task<Bundle> pageTask = Task.Run(() => service.GetPageAsync());
-        Task winner = await Task.WhenAny(pageTask, Task.Delay(TimeSpan.FromSeconds(10)));
+        Task winner = await Task.WhenAny(pageTask, Task.Delay(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken));
         Assert.True(
             ReferenceEquals(winner, pageTask),
             "GetPageAsync did not terminate within 10 seconds: _include:iterate looped over a reference cycle.");
