@@ -715,7 +715,7 @@ public class SnapshotPaginationServiceTests
                 {
                     foreach (IKey key in keys)
                     {
-                        if (reverseChildren.TryGetValue(key.ResourceId, out string? child))
+                        if (reverseChildren.TryGetValue(key.ResourceId, out string child))
                         {
                             result.Add($"Patient/{child}");
                         }
@@ -929,7 +929,7 @@ public class SnapshotPaginationServiceTests
                 {
                     foreach (IKey key in keys)
                     {
-                        if (reverseChildren.TryGetValue(key.ResourceId, out string? child))
+                        if (reverseChildren.TryGetValue(key.ResourceId, out string child))
                         {
                             result.Add($"Patient/{child}");
                         }
@@ -1378,7 +1378,7 @@ public class SnapshotPaginationServiceTests
                 parts => Uri.UnescapeDataString(parts[1]));
     }
 
-    private static Patient LinkedPatient(string id, string? linkTo) =>
+    private static Patient LinkedPatient(string id, string linkTo) =>
         new()
         {
             Id = id,
